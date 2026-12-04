@@ -1,9 +1,9 @@
 use anyhow::{Result, anyhow};
+use regex::Regex;
 use std::process::Stdio;
+use std::sync::OnceLock;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
-use regex::Regex;
-use std::sync::OnceLock;
 
 static RE_PROGRESS: OnceLock<Regex> = OnceLock::new();
 static RE_STREAMING: OnceLock<Regex> = OnceLock::new();
@@ -17,22 +17,42 @@ pub struct ProgressUpdate {
     pub downloaded_bytes: Option<u64>,
 }
 
-pub async fn run_ytdlp(url: &str, folder: &str, format: Option<String>, cookies: Option<String>, netscape_cookies: Option<String>, user_agent: Option<String>, ghost_mode: bool, write_subs: bool, embed_thumbnail: bool, embed_chapters: bool, live_from_start: bool, compress_video: bool, download_playlist: bool, referer: Option<String>, write_description: bool, on_spawn: impl FnOnce(u32), mut on_progress: impl FnMut(ProgressUpdate)) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+pub async fn run_ytdlp(
+    url: &str,
+    folder: &str,
+    format: Option<String>,
+    cookies: Option<String>,
+    netscape_cookies: Option<String>,
+    user_agent: Option<String>,
+    ghost_mode: bool,
+    write_subs: bool,
+    embed_thumbnail: bool,
+    embed_chapters: bool,
+    live_from_start: bool,
+    compress_video: bool,
+    download_playlist: bool,
+    referer: Option<String>,
+    write_description: bool,
+    on_spawn: impl FnOnce(u32),
+    mut on_progress: impl FnMut(ProgressUpdate),
+) -> Result<()> {
     let mut cmd = Command::new(get_ytdlp_path());
     cmd.env("PYTHONUTF8", "1")
-       .env("PYTHONIOENCODING", "utf-8:replace");
+        .env("PYTHONIOENCODING", "utf-8:replace");
     cmd.arg("--newline")
-       .arg("--progress")
-       .arg("--continue")      // always resume partial downloads
-       .arg("-o").arg(format!("{}/%(title)s.%(ext)s", folder))
-       .arg("--windows-filenames");
+        .arg("--progress")
+        .arg("--continue") // always resume partial downloads
+        .arg("-o")
+        .arg(format!("{}/%(title)s.%(ext)s", folder))
+        .arg("--windows-filenames");
 
     if download_playlist {
         cmd.arg("--yes-playlist");
     } else {
         cmd.arg("--no-playlist");
     }
- 
+
     if let Some(ref r) = referer {
         cmd.arg("--referer").arg(r);
     }
@@ -47,52 +67,45 @@ pub async fn run_ytdlp(url: &str, folder: &str, format: Option<String>, cookies:
 
     if write_subs {
         cmd.arg("--write-subs")
-           .arg("--write-auto-subs")
-           .arg("--embed-subs");
+            .arg("--write-auto-subs")
+            .arg("--embed-subs");
     }
 
     if embed_thumbnail {
-        cmd.arg("--embed-thumbnail")
-           .arg("--write-thumbnail");
+        cmd.arg("--embed-thumbnail").arg("--write-thumbnail");
     }
 
     if embed_chapters {
-        cmd.arg("--embed-chapters")
-           .arg("--write-info-json");
+        cmd.arg("--embed-chapters").arg("--write-info-json");
     }
 
     if write_description {
         cmd.arg("--write-description");
     }
 
-    if compress_video {
-        let exec_cmd = r#"sh -c 'ffmpeg -y -i "$1" -c:v libx264 -crf 18 -preset slow -pix_fmt yuv420p -c:a copy "${1%.*}.compressed.mp4" && rm "$1" && mv "${1%.*}.compressed.mp4" "${1%.*}.mp4"' dummy {}"#;
-        cmd.arg("--exec").arg(format!("after_move:{}", exec_cmd));
-    }
-
     let mut _cookie_file_guard = None;
     if let Some(nc) = netscape_cookies {
         let nc_trimmed = nc.trim();
-        if !nc_trimmed.is_empty() {
-            if let Ok(mut temp) = tempfile::NamedTempFile::new() {
-                use std::io::Write;
-                if temp.write_all(nc_trimmed.as_bytes()).is_ok() {
-                    cmd.arg("--cookies").arg(temp.path());
-                    _cookie_file_guard = Some(temp);
-                }
+        if !nc_trimmed.is_empty()
+            && let Ok(mut temp) = tempfile::NamedTempFile::new()
+        {
+            use std::io::Write;
+            if temp.write_all(nc_trimmed.as_bytes()).is_ok() {
+                cmd.arg("--cookies").arg(temp.path());
+                _cookie_file_guard = Some(temp);
             }
         }
     }
 
-    if _cookie_file_guard.is_none() {
-        if let Some(c) = cookies {
-            let c_trimmed = c.trim();
-            if !c_trimmed.is_empty() {
-                cmd.arg("--add-header").arg(format!("Cookie:{}", c_trimmed));
-            }
+    if _cookie_file_guard.is_none()
+        && let Some(c) = cookies
+    {
+        let c_trimmed = c.trim();
+        if !c_trimmed.is_empty() {
+            cmd.arg("--add-header").arg(format!("Cookie:{}", c_trimmed));
         }
     }
-    
+
     if let Some(ref ua) = user_agent {
         cmd.arg("--user-agent").arg(ua);
     }
@@ -106,8 +119,12 @@ pub async fn run_ytdlp(url: &str, folder: &str, format: Option<String>, cookies:
     if ghost_mode {
         cmd.arg("--extractor-args").arg("generic:impersonate");
         let token = crate::config::get_socks_token()?;
-        cmd.arg("--proxy").arg(format!("socks5://jadm:{}@127.0.0.1:6247", token));
-        eprintln!("[JADMan Ghost] Activating generic impersonation and SOCKS5 proxy for: {}", url);
+        cmd.arg("--proxy")
+            .arg(format!("socks5://jadm:{}@127.0.0.1:6247", token));
+        eprintln!(
+            "[JADMan Ghost] Activating generic impersonation and SOCKS5 proxy for: {}",
+            url
+        );
     }
 
     cmd.arg("--");
@@ -164,29 +181,35 @@ pub async fn run_ytdlp(url: &str, folder: &str, format: Option<String>, cookies:
     // Drop original sender so channel closes when spawned tasks drop their senders
     drop(tx);
 
+    let mut candidate_paths: Vec<std::path::PathBuf> = Vec::new();
     while let Some(msg) = rx.recv().await {
         match msg {
             LineSource::Stdout(line) => {
                 let line_trimmed = line.trim();
                 let mut extracted_file = None;
-                if line_trimmed.starts_with("[download] Destination:") {
-                    extracted_file = Some(line_trimmed["[download] Destination:".len()..].trim().to_string());
+                if let Some(destination) = line_trimmed.strip_prefix("[download] Destination:") {
+                    extracted_file = Some(destination.trim().to_string());
                 } else if line_trimmed.contains("Merging formats into") {
                     if let Some(pos) = line_trimmed.find("Merging formats into") {
                         let suffix = line_trimmed[pos + "Merging formats into".len()..].trim();
                         let cleaned = suffix.trim_matches('"').trim_matches('\'').to_string();
                         extracted_file = Some(cleaned);
                     }
-                } else if line_trimmed.contains("Converting video from") && line_trimmed.contains("to") {
-                    if let Some(pos) = line_trimmed.rfind(" to ") {
-                        let suffix = line_trimmed[pos + " to ".len()..].trim();
-                        let cleaned = suffix.trim_matches('"').trim_matches('\'').to_string();
-                        extracted_file = Some(cleaned);
-                    }
+                } else if line_trimmed.contains("Converting video from")
+                    && line_trimmed.contains("to")
+                    && let Some(pos) = line_trimmed.rfind(" to ")
+                {
+                    let suffix = line_trimmed[pos + " to ".len()..].trim();
+                    let cleaned = suffix.trim_matches('"').trim_matches('\'').to_string();
+                    extracted_file = Some(cleaned);
                 }
 
                 if let Some(path_str) = extracted_file {
                     let path = std::path::Path::new(&path_str);
+                    let candidate = path.to_path_buf();
+                    if !candidate_paths.contains(&candidate) {
+                        candidate_paths.push(candidate);
+                    }
                     if let Some(fname) = path.file_name().and_then(|f| f.to_str()) {
                         on_progress(ProgressUpdate {
                             percent: 0,
@@ -206,12 +229,12 @@ pub async fn run_ytdlp(url: &str, folder: &str, format: Option<String>, cookies:
                     let rate_val: f64 = caps.get(4).unwrap().as_str().parse().unwrap_or(0.0);
                     let rate_unit = caps.get(5).unwrap().as_str();
                     let eta_str = caps.get(6).unwrap().as_str();
-                    
+
                     let total_size = parse_size(size_val, size_unit);
                     let rate_bytes = parse_rate(rate_val, rate_unit);
                     let eta_secs = parse_eta(eta_str);
                     let downloaded_bytes = ((percent / 100.0) * total_size as f64) as u64;
-                    
+
                     on_progress(ProgressUpdate {
                         percent: percent as u8,
                         total_size: Some(total_size),
@@ -225,10 +248,10 @@ pub async fn run_ytdlp(url: &str, folder: &str, format: Option<String>, cookies:
                     let size_unit = caps.get(2).unwrap().as_str();
                     let rate_val: f64 = caps.get(3).unwrap().as_str().parse().unwrap_or(0.0);
                     let rate_unit = caps.get(4).unwrap().as_str();
-                    
+
                     let downloaded_bytes = parse_size(size_val, size_unit);
                     let rate_bytes = parse_rate(rate_val, rate_unit);
-                    
+
                     on_progress(ProgressUpdate {
                         percent: 0,
                         total_size: None,
@@ -245,14 +268,14 @@ pub async fn run_ytdlp(url: &str, folder: &str, format: Option<String>, cookies:
                     let size_unit = caps.get(2).unwrap().as_str();
                     let rate_val: f64 = caps.get(3).unwrap().as_str().parse().unwrap_or(0.0);
                     let rate_unit = caps.get(4).unwrap().as_str();
-                    
+
                     let downloaded_bytes = parse_size(size_val, size_unit);
                     let rate_bytes = match rate_unit {
                         "kbits/s" | "kb/s" => (rate_val * 1000.0 / 8.0) as u64,
                         "mbits/s" | "mb/s" => (rate_val * 1000000.0 / 8.0) as u64,
                         _ => (rate_val / 8.0) as u64,
                     };
-                    
+
                     on_progress(ProgressUpdate {
                         percent: 0,
                         total_size: None,
@@ -268,18 +291,71 @@ pub async fn run_ytdlp(url: &str, folder: &str, format: Option<String>, cookies:
 
     let status = child.wait().await?;
     let stderr_lines = stderr_handle.await.unwrap_or_default();
-    
+
     if status.success() {
+        if compress_video {
+            let existing_paths: Vec<std::path::PathBuf> = candidate_paths
+                .into_iter()
+                .filter(|path| path.is_file())
+                .collect();
+            if existing_paths.is_empty() {
+                return Err(anyhow!(
+                    "yt-dlp completed without a final file path for compression"
+                ));
+            }
+            for path in &existing_paths {
+                compress_downloaded_video(path).await?;
+            }
+        }
         Ok(())
     } else {
         // Surface the actual yt-dlp error for diagnosis
-        let err_msg = stderr_lines.iter()
+        let err_msg = stderr_lines
+            .iter()
             .filter(|l| l.contains("ERROR"))
             .next_back()
             .cloned()
             .unwrap_or_else(|| format!("yt-dlp failed with status {}", status));
         Err(anyhow!("{}", err_msg))
     }
+}
+
+fn ffmpeg_compress_args(
+    input: &std::path::Path,
+    output: &std::path::Path,
+) -> Vec<std::ffi::OsString> {
+    vec![
+        "-y".into(),
+        "-i".into(),
+        input.as_os_str().to_os_string(),
+        "-c:v".into(),
+        "libx264".into(),
+        "-crf".into(),
+        "18".into(),
+        "-preset".into(),
+        "slow".into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-c:a".into(),
+        "copy".into(),
+        output.as_os_str().to_os_string(),
+    ]
+}
+
+async fn compress_downloaded_video(input: &std::path::Path) -> Result<()> {
+    let compressed = input.with_extension("compressed.mp4");
+    let final_path = input.with_extension("mp4");
+    let status = Command::new("ffmpeg")
+        .args(ffmpeg_compress_args(input, &compressed))
+        .status()
+        .await?;
+    if !status.success() {
+        let _ = tokio::fs::remove_file(&compressed).await;
+        return Err(anyhow!("ffmpeg compression failed with status {}", status));
+    }
+    tokio::fs::remove_file(input).await?;
+    tokio::fs::rename(&compressed, &final_path).await?;
+    Ok(())
 }
 
 fn parse_size(val: f64, unit: &str) -> u64 {
@@ -354,10 +430,10 @@ pub async fn get_formats(
 ) -> Result<Vec<jadm_common::protocol::FormatInfo>> {
     let mut cmd = Command::new(get_ytdlp_path());
     cmd.env("PYTHONUTF8", "1")
-       .env("PYTHONIOENCODING", "utf-8:replace");
+        .env("PYTHONIOENCODING", "utf-8:replace");
     cmd.arg("-J") // Dump JSON metadata
-       .arg("--no-playlist");
- 
+        .arg("--no-playlist");
+
     if let Some(ref r) = referer {
         cmd.arg("--referer").arg(r);
     }
@@ -367,26 +443,26 @@ pub async fn get_formats(
     let mut _cookie_file_guard = None;
     if let Some(nc) = netscape_cookies {
         let nc_trimmed = nc.trim();
-        if !nc_trimmed.is_empty() {
-            if let Ok(mut temp) = tempfile::NamedTempFile::new() {
-                use std::io::Write;
-                if temp.write_all(nc_trimmed.as_bytes()).is_ok() {
-                    cmd.arg("--cookies").arg(temp.path());
-                    _cookie_file_guard = Some(temp);
-                }
+        if !nc_trimmed.is_empty()
+            && let Ok(mut temp) = tempfile::NamedTempFile::new()
+        {
+            use std::io::Write;
+            if temp.write_all(nc_trimmed.as_bytes()).is_ok() {
+                cmd.arg("--cookies").arg(temp.path());
+                _cookie_file_guard = Some(temp);
             }
         }
     }
 
-    if _cookie_file_guard.is_none() {
-        if let Some(c) = cookies {
-            let c_trimmed = c.trim();
-            if !c_trimmed.is_empty() {
-                cmd.arg("--add-header").arg(format!("Cookie:{}", c_trimmed));
-            }
+    if _cookie_file_guard.is_none()
+        && let Some(c) = cookies
+    {
+        let c_trimmed = c.trim();
+        if !c_trimmed.is_empty() {
+            cmd.arg("--add-header").arg(format!("Cookie:{}", c_trimmed));
         }
     }
-    
+
     if let Some(ref ua) = user_agent {
         cmd.arg("--user-agent").arg(ua);
     }
@@ -397,7 +473,8 @@ pub async fn get_formats(
     if ghost_mode {
         cmd.arg("--extractor-args").arg("generic:impersonate");
         let token = crate::config::get_socks_token()?;
-        cmd.arg("--proxy").arg(format!("socks5://jadm:{}@127.0.0.1:6247", token));
+        cmd.arg("--proxy")
+            .arg(format!("socks5://jadm:{}@127.0.0.1:6247", token));
     }
 
     cmd.arg("--");
@@ -406,39 +483,48 @@ pub async fn get_formats(
     cmd.stderr(Stdio::piped());
 
     let mut child = cmd.spawn()?;
-    
-    let mut stdout = child.stdout.take().ok_or_else(|| anyhow!("Failed to capture stdout"))?;
+
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| anyhow!("Failed to capture stdout"))?;
     let mut buffer = Vec::new();
     use tokio::io::AsyncReadExt;
     stdout.read_to_end(&mut buffer).await?;
-    
+
     let status = child.wait().await?;
     if !status.success() {
         return Err(anyhow!("yt-dlp exited with status {}", status));
     }
 
     let json_val: serde_json::Value = serde_json::from_slice(&buffer)?;
-    
+
     let formats = if let Some(formats_arr) = json_val.get("formats").and_then(|f| f.as_array()) {
         let mut list = Vec::new();
         for f in formats_arr {
-            let id = f.get("format_id")
-                .and_then(|v| v.as_str().map(|s| s.to_string())
-                             .or_else(|| v.as_i64().map(|n| n.to_string())))
+            let id = f
+                .get("format_id")
+                .and_then(|v| {
+                    v.as_str()
+                        .map(|s| s.to_string())
+                        .or_else(|| v.as_i64().map(|n| n.to_string()))
+                })
                 .unwrap_or_default();
-            
+
             if id.is_empty() {
                 continue;
             }
 
-            let ext = f.get("ext")
+            let ext = f
+                .get("ext")
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
 
             let height = f.get("height").and_then(|v| v.as_i64());
             let width = f.get("width").and_then(|v| v.as_i64());
-            let resolution = f.get("resolution")
+            let resolution = f
+                .get("resolution")
                 .and_then(|v| v.as_str().map(|s| s.to_string()))
                 .unwrap_or_else(|| {
                     if let (Some(w), Some(h)) = (width, height) {
@@ -450,9 +536,13 @@ pub async fn get_formats(
                     }
                 });
 
-            let note = f.get("format_note")
+            let note = f
+                .get("format_note")
                 .and_then(|v| v.as_str().map(|s| s.to_string()))
-                .or_else(|| f.get("note").and_then(|v| v.as_str().map(|s| s.to_string())))
+                .or_else(|| {
+                    f.get("note")
+                        .and_then(|v| v.as_str().map(|s| s.to_string()))
+                })
                 .unwrap_or_else(|| {
                     let vcodec = f.get("vcodec").and_then(|v| v.as_str()).unwrap_or("none");
                     let acodec = f.get("acodec").and_then(|v| v.as_str()).unwrap_or("none");
@@ -476,4 +566,21 @@ pub async fn get_formats(
     };
 
     Ok(formats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ffmpeg_args_use_direct_paths_without_shell() {
+        let input = std::path::Path::new("/tmp/downloads/a title; rm.mp4");
+        let output = std::path::Path::new("/tmp/downloads/a title; rm.compressed.mp4");
+        let args = ffmpeg_compress_args(input, output);
+        assert_eq!(args[0], "-y");
+        assert_eq!(args[1], "-i");
+        assert_eq!(args[2], input.as_os_str());
+        assert_eq!(args[args.len() - 1], output.as_os_str());
+        assert!(!args.iter().any(|arg| arg == "sh" || arg == "-c"));
+    }
 }

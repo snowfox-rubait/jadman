@@ -1,7 +1,7 @@
-use sqlx::{SqlitePool, Result, Row};
-use jadm_common::types::{Download, DownloadStatus, DownloadEngine};
-use uuid::Uuid;
 use chrono::{DateTime, Utc};
+use jadm_common::types::{Download, DownloadEngine, DownloadStatus};
+use sqlx::{Result, Row, SqlitePool};
+use uuid::Uuid;
 
 pub async fn insert_download(pool: &SqlitePool, download: &Download) -> Result<()> {
     sqlx::query(
@@ -23,8 +23,9 @@ pub async fn insert_download(pool: &SqlitePool, download: &Download) -> Result<(
     .bind(download.connections as i32)
     .bind(serde_json::to_string(&download.engine).unwrap().trim_matches('"'))
     .bind(&download.mime_type)
-    .bind(&download.cookies)
-    .bind(&download.netscape_cookies)
+    // Cookie material is memory-only in the daemon; never persist it.
+    .bind(Option::<String>::None)
+    .bind(Option::<String>::None)
     .bind(&download.user_agent)
     .bind(&download.error)
     .bind(download.added_at.to_rfc3339())
@@ -43,10 +44,9 @@ pub async fn insert_download(pool: &SqlitePool, download: &Download) -> Result<(
     .bind(download.write_description)
     .execute(pool)
     .await?;
-    
+
     Ok(())
 }
-
 
 pub async fn update_download(pool: &SqlitePool, download: &Download) -> Result<()> {
     sqlx::query(
@@ -63,8 +63,9 @@ pub async fn update_download(pool: &SqlitePool, download: &Download) -> Result<(
     .bind(download.downloaded as i64)
     .bind(serde_json::to_string(&download.status).unwrap().trim_matches('"'))
     .bind(&download.mime_type)
-    .bind(&download.cookies)
-    .bind(&download.netscape_cookies)
+    // Cookie material is memory-only in the daemon; never persist it.
+    .bind(Option::<String>::None)
+    .bind(Option::<String>::None)
     .bind(&download.user_agent)
     .bind(&download.error)
     .bind(download.completed_at.map(|d| d.to_rfc3339()))
@@ -86,37 +87,48 @@ pub async fn update_download(pool: &SqlitePool, download: &Download) -> Result<(
     Ok(())
 }
 
-
 pub async fn get_all_downloads(pool: &SqlitePool) -> Result<Vec<Download>> {
     let rows = sqlx::query("SELECT * FROM downloads")
         .fetch_all(pool)
         .await?;
-    
+
     let mut downloads = Vec::new();
     for row in rows {
-        let status_str: String = row.try_get("status").unwrap_or_else(|_| "queued".to_string());
-        let engine_str: String = row.try_get("engine").unwrap_or_else(|_| "aria2c".to_string());
-        
+        let status_str: String = row
+            .try_get("status")
+            .unwrap_or_else(|_| "queued".to_string());
+        let engine_str: String = row
+            .try_get("engine")
+            .unwrap_or_else(|_| "aria2c".to_string());
+
         let added_at_str: String = row.try_get("added_at").unwrap_or_default();
         let completed_at_str: Option<String> = row.try_get("completed_at").ok();
         let last_tried_at_str: Option<String> = row.try_get("last_tried_at").ok();
 
         let dl = Download {
-            id: Uuid::parse_str(&row.try_get::<String, _>("id").unwrap_or_default()).unwrap_or_default(),
+            id: Uuid::parse_str(&row.try_get::<String, _>("id").unwrap_or_default())
+                .unwrap_or_default(),
             url: row.try_get("url").unwrap_or_default(),
             filename: row.try_get("filename").ok(),
-            size: row.try_get::<Option<i64>, _>("size").ok().flatten().map(|s| s as u64),
+            size: row
+                .try_get::<Option<i64>, _>("size")
+                .ok()
+                .flatten()
+                .map(|s| s as u64),
             downloaded: row.try_get::<i64, _>("downloaded").unwrap_or(0) as u64,
-            status: serde_json::from_str(&format!("\"{}\"", status_str)).unwrap_or(DownloadStatus::Queued),
+            status: serde_json::from_str(&format!("\"{}\"", status_str))
+                .unwrap_or(DownloadStatus::Queued),
             category: row.try_get("category").ok(),
             folder: row.try_get("folder").unwrap_or_default(),
             resumable: row.try_get("resumable").unwrap_or(false),
             connections: row.try_get::<i32, _>("connections").unwrap_or(8) as u32,
-            engine: serde_json::from_str(&format!("\"{}\"", engine_str)).unwrap_or(DownloadEngine::Aria2c),
+            engine: serde_json::from_str(&format!("\"{}\"", engine_str))
+                .unwrap_or(DownloadEngine::Aria2c),
             format: row.try_get("format").ok(),
             mime_type: row.try_get("mime_type").ok(),
-            cookies: row.try_get("cookies").ok(),
-            netscape_cookies: row.try_get("netscape_cookies").ok(),
+            // Legacy rows may contain cookie material; never load it back.
+            cookies: None,
+            netscape_cookies: None,
             user_agent: row.try_get("user_agent").ok(),
             error: row.try_get("error").ok(),
             added_at: DateTime::parse_from_rfc3339(&added_at_str)

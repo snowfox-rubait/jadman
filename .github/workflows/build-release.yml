@@ -101,8 +101,33 @@ jobs:
         find artifacts -type f -exec cp {} release-assets/ \;
         ls -la release-assets
 
+    - name: Install System Dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y pkg-config libssl-dev libbrotli-dev libzstd-dev zip
+
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: 1.90.0
+
+    - name: Rust Cache
+      uses: Swatinem/rust-cache@v2
+
+    - name: Build Debian Packages
+      run: |
+        cargo install cargo-deb
+        cargo deb -p jadm-daemon
+        cargo deb -p jadm-tui
+        cp target/debian/*.deb release-assets/
+
+    - name: Package Extensions
+      run: |
+        zip -r release-assets/jadm-chrome-extension.zip extension/chrome
+        zip -r release-assets/jadm-firefox-extension.zip extension/firefox
+
     - name: Create Release Page
-      uses: softprops/action-gh-release@v1
+      uses: softprops/action-gh-release@v2
       with:
         files: release-assets/*
         draft: false
