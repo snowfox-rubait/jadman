@@ -1,6 +1,6 @@
-use std::path::Path;
-use ratatui::text::Text;
 use crate::preview::text::TextPreviewer;
+use ratatui::text::Text;
+use std::path::Path;
 
 pub enum PreviewData<'a> {
     Text(Text<'a>),
@@ -26,7 +26,8 @@ impl PreviewEngine {
             return PreviewData::None;
         }
 
-        let extension = path.extension()
+        let extension = path
+            .extension()
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_lowercase();

@@ -1,8 +1,8 @@
+use crate::queue::manager::{AddDownloadParams, QueueManager};
+use anyhow::Result;
 use arboard::Clipboard;
 use std::sync::Arc;
-use crate::queue::manager::{QueueManager, AddDownloadParams};
-use tokio::time::{sleep, Duration};
-use anyhow::Result;
+use tokio::time::{Duration, sleep};
 
 pub struct ClipboardMonitor {
     queue_manager: Arc<QueueManager>,
@@ -23,7 +23,9 @@ impl ClipboardMonitor {
                 if !current.is_empty() && current != last_clipboard {
                     if current.starts_with("http://") || current.starts_with("https://") {
                         println!("Clipboard URL detected: {}", current);
-                        let default_folder = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string()) + "/Downloads";
+                        let default_folder = std::env::var("HOME")
+                            .unwrap_or_else(|_| "/tmp".to_string())
+                            + "/Downloads";
                         let params = AddDownloadParams {
                             url: current.clone(),
                             folder: default_folder,

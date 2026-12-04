@@ -1,7 +1,7 @@
-use serde::Deserialize;
 use anyhow::Result;
-use tokio::fs;
 use directories::ProjectDirs;
+use serde::Deserialize;
+use tokio::fs;
 
 #[derive(Debug, Deserialize, Clone)]
 pub struct Config {
@@ -37,9 +37,13 @@ pub struct HooksConfig {
 
 fn default_on_float_toggle() -> String {
     #[cfg(target_os = "linux")]
-    { "hyprctl dispatch togglespecialworkspace jadm_float".to_string() }
+    {
+        "hyprctl dispatch togglespecialworkspace jadm_float".to_string()
+    }
     #[cfg(not(target_os = "linux"))]
-    { "".to_string() }
+    {
+        "".to_string()
+    }
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -56,11 +60,21 @@ pub struct ProxyConfig {
     pub install_ca: bool,
 }
 
-fn default_proxy_enabled() -> bool { false }
-fn default_proxy_port() -> u16 { 6248 }
-fn default_proxy_mark() -> u32 { 0x6248 }
-fn default_proxy_setup_network() -> bool { false }
-fn default_proxy_install_ca() -> bool { false }
+fn default_proxy_enabled() -> bool {
+    false
+}
+fn default_proxy_port() -> u16 {
+    6248
+}
+fn default_proxy_mark() -> u32 {
+    0x6248
+}
+fn default_proxy_setup_network() -> bool {
+    false
+}
+fn default_proxy_install_ca() -> bool {
+    false
+}
 
 impl Default for ProxyConfig {
     fn default() -> Self {
@@ -78,7 +92,7 @@ impl Config {
     pub async fn load() -> Result<Self> {
         let proj_dirs = ProjectDirs::from("com", "jadm", "jadm")
             .ok_or_else(|| anyhow::anyhow!("Could not determine project directories"))?;
-        
+
         let config_dir = proj_dirs.config_dir();
         let config_path = config_dir.join("config.toml");
 
@@ -87,7 +101,10 @@ impl Config {
             match toml::from_str(&content) {
                 Ok(config) => Ok(config),
                 Err(e) => {
-                    eprintln!("Warning: Failed to parse config.toml: {}. Using default config.", e);
+                    eprintln!(
+                        "Warning: Failed to parse config.toml: {}. Using default config.",
+                        e
+                    );
                     Ok(Config::default())
                 }
             }
@@ -100,10 +117,11 @@ impl Config {
 pub fn get_socks_token() -> anyhow::Result<String> {
     let proj_dirs = ProjectDirs::from("com", "jadm", "jadm")
         .ok_or_else(|| anyhow::anyhow!("Could not determine project directories"))?;
-    let token_path = proj_dirs.runtime_dir()
+    let token_path = proj_dirs
+        .runtime_dir()
         .map(|d| d.join("jadm_socks_token"))
         .unwrap_or_else(|| std::path::PathBuf::from("/tmp/jadm_socks_token"));
-    
+
     std::fs::read_to_string(token_path)
         .map_err(|_| anyhow::anyhow!("SOCKS token not found — is jadm-daemon running?"))
 }

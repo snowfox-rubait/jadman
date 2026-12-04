@@ -1,5 +1,5 @@
-use std::path::Path;
 use anyhow::Result;
+use std::path::Path;
 
 #[allow(dead_code)]
 pub async fn extract_thumbnail(_input: &Path, _output: &Path) -> Result<()> {

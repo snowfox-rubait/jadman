@@ -1,7 +1,7 @@
-use std::sync::Arc;
 use crate::queue::manager::QueueManager;
-use tokio::time::{sleep, Duration};
 use anyhow::Result;
+use std::sync::Arc;
+use tokio::time::{Duration, sleep};
 
 #[allow(dead_code)]
 pub struct SchedulerRule {

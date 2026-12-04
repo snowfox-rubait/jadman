@@ -1,10 +1,10 @@
-use std::path::Path;
+use crate::queue::manager::{AddDownloadParams, QueueManager};
 use anyhow::Result;
-use mlua::prelude::*;
 use jadm_common::types::{Download, DownloadStatus};
-use tokio::sync::{mpsc, oneshot};
+use mlua::prelude::*;
+use std::path::Path;
 use std::sync::{Arc, Weak};
-use crate::queue::manager::{QueueManager, AddDownloadParams};
+use tokio::sync::{mpsc, oneshot};
 
 pub struct ScriptManager {
     sender: mpsc::UnboundedSender<LuaRequest>,
@@ -14,7 +14,7 @@ pub struct ScriptManager {
 enum LuaRequest {
     TriggerHook {
         event_name: String,
-        download: Download,
+        download: Box<Download>,
     },
     DebridResolve {
         url: String,
@@ -57,9 +57,9 @@ impl ScriptManager {
 
                 // Gather background loops as non-static Futures
                 let mut loop_futures = Vec::new();
-                if let Ok(jadm_table) = lua.globals().get::<_, LuaTable>("jadm") {
-                    if let Ok(loops) = jadm_table.get::<_, LuaTable>("_loops") {
-                        if let Ok(len) = loops.len() {
+                if let Ok(jadm_table) = lua.globals().get::<_, LuaTable>("jadm")
+                    && let Ok(loops) = jadm_table.get::<_, LuaTable>("_loops")
+                        && let Ok(len) = loops.len() {
                             for i in 1..=len {
                                 if let Ok(cb) = loops.get::<_, LuaFunction>(i) {
                                     let cb_clone = cb.clone();
@@ -72,8 +72,6 @@ impl ScriptManager {
                                 }
                             }
                         }
-                    }
-                }
 
                 println!("[JADMan Lua Worker] Worker thread started successfully.");
 
@@ -142,7 +140,10 @@ impl ScriptManager {
             });
         });
 
-        Ok(Self { sender, queue_manager })
+        Ok(Self {
+            sender,
+            queue_manager,
+        })
     }
 
     /// Sets the weak reference back to the primary QueueManager.
@@ -152,21 +153,25 @@ impl ScriptManager {
 
     /// Triggers all registered callbacks for a specific lifecycle event.
     pub async fn trigger_hook(&self, event_name: &str, download: Download) -> Result<()> {
-        self.sender.send(LuaRequest::TriggerHook {
-            event_name: event_name.to_string(),
-            download,
-        }).map_err(|_| anyhow::anyhow!("Lua worker thread channel closed"))?;
+        self.sender
+            .send(LuaRequest::TriggerHook {
+                event_name: event_name.to_string(),
+                download: Box::new(download),
+            })
+            .map_err(|_| anyhow::anyhow!("Lua worker thread channel closed"))?;
         Ok(())
     }
 
     /// Iterates over registered debrid resolvers. Returns the resolved download URL if handled.
     pub async fn debrid_resolve(&self, url: &str) -> Result<Option<String>> {
         let (tx, rx) = oneshot::channel();
-        self.sender.send(LuaRequest::DebridResolve {
-            url: url.to_string(),
-            responder: tx,
-        }).map_err(|_| anyhow::anyhow!("Lua worker thread channel closed"))?;
-        
+        self.sender
+            .send(LuaRequest::DebridResolve {
+                url: url.to_string(),
+                responder: tx,
+            })
+            .map_err(|_| anyhow::anyhow!("Lua worker thread channel closed"))?;
+
         let res = rx.await.unwrap_or(None);
         Ok(res)
     }
@@ -174,12 +179,14 @@ impl ScriptManager {
     /// Iterates over registered link recovery resolvers. Returns the recovered URL if handled.
     pub async fn recovery_resolve(&self, url: &str, error_code: u16) -> Result<Option<String>> {
         let (tx, rx) = oneshot::channel();
-        self.sender.send(LuaRequest::RecoveryResolve {
-            url: url.to_string(),
-            error_code,
-            responder: tx,
-        }).map_err(|_| anyhow::anyhow!("Lua worker thread channel closed"))?;
-        
+        self.sender
+            .send(LuaRequest::RecoveryResolve {
+                url: url.to_string(),
+                error_code,
+                responder: tx,
+            })
+            .map_err(|_| anyhow::anyhow!("Lua worker thread channel closed"))?;
+
         let res = rx.await.unwrap_or(None);
         Ok(res)
     }
@@ -187,12 +194,12 @@ impl ScriptManager {
 
 fn init_bindings(lua: &Lua, qm_cell: Arc<tokio::sync::OnceCell<Weak<QueueManager>>>) -> Result<()> {
     let globals = lua.globals();
-    
+
     let jadm_rust = lua.create_table()?;
-    
+
     // HTTP Subtable
     let http = lua.create_table()?;
-    
+
     http.set("get", lua.create_async_function(|_, (url, headers): (String, Option<std::collections::HashMap<String, String>>)| async move {
         let mut builder = reqwest::Client::new().get(&url);
         if let Some(hdrs) = headers {
@@ -208,118 +215,153 @@ fn init_bindings(lua: &Lua, qm_cell: Arc<tokio::sync::OnceCell<Weak<QueueManager
         Ok((status, text))
     })?)?;
 
-    http.set("post", lua.create_async_function(|_, (url, body, headers): (String, String, Option<std::collections::HashMap<String, String>>)| async move {
-        let mut builder = reqwest::Client::new().post(&url);
-        if let Some(hdrs) = headers {
-            for (k, v) in hdrs {
-                builder = builder.header(k, v);
-            }
-        }
-        let res = builder.body(body).send().await
-            .map_err(|e| mlua::Error::RuntimeError(format!("HTTP POST failed: {}", e)))?;
-        let status = res.status().as_u16();
-        let text = res.text().await
-            .map_err(|e| mlua::Error::RuntimeError(format!("Failed to read body: {}", e)))?;
-        Ok((status, text))
-    })?)?;
+    http.set(
+        "post",
+        lua.create_async_function(
+            |_,
+             (url, body, headers): (
+                String,
+                String,
+                Option<std::collections::HashMap<String, String>>,
+            )| async move {
+                let mut builder = reqwest::Client::new().post(&url);
+                if let Some(hdrs) = headers {
+                    for (k, v) in hdrs {
+                        builder = builder.header(k, v);
+                    }
+                }
+                let res =
+                    builder.body(body).send().await.map_err(|e| {
+                        mlua::Error::RuntimeError(format!("HTTP POST failed: {}", e))
+                    })?;
+                let status = res.status().as_u16();
+                let text = res.text().await.map_err(|e| {
+                    mlua::Error::RuntimeError(format!("Failed to read body: {}", e))
+                })?;
+                Ok((status, text))
+            },
+        )?,
+    )?;
     jadm_rust.set("http", http)?;
 
     // System notification
-    jadm_rust.set("notify", lua.create_function(|_, (title, message): (String, String)| {
-        let _ = notify_rust::Notification::new()
-            .summary(&title)
-            .body(&message)
-            .show();
-        Ok(())
-    })?)?;
+    jadm_rust.set(
+        "notify",
+        lua.create_function(|_, (title, message): (String, String)| {
+            let _ = notify_rust::Notification::new()
+                .summary(&title)
+                .body(&message)
+                .show();
+            Ok(())
+        })?,
+    )?;
 
     // Asynchronous non-blocking sleep for Lua loops
-    jadm_rust.set("sleep", lua.create_async_function(|_, ms: u64| async move {
-        tokio::time::sleep(tokio::time::Duration::from_millis(ms)).await;
-        Ok(())
-    })?)?;
+    jadm_rust.set(
+        "sleep",
+        lua.create_async_function(|_, ms: u64| async move {
+            tokio::time::sleep(tokio::time::Duration::from_millis(ms)).await;
+            Ok(())
+        })?,
+    )?;
 
     // Add download queue operations for Lua automation
     let qm_add = qm_cell.clone();
-    jadm_rust.set("add_download", lua.create_function(move |_, (url, folder, category): (String, Option<String>, Option<String>)| {
-        if let Some(weak) = qm_add.get() {
-            if let Some(qm) = weak.upgrade() {
-                let default_folder = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string()) + "/Downloads";
-                let folder = folder.unwrap_or(default_folder);
-                let params = AddDownloadParams {
-                    url,
-                    folder,
-                    category,
-                    format: None,
-                    mime_type: None,
-                    cookies: None,
-                    write_subs: false,
-                    embed_thumbnail: false,
-                    embed_chapters: false,
-                    netscape_cookies: None,
-                    user_agent: None,
-                    ghost_mode: false,
-                    engine: Some("aria2".to_string()),
-                    live_support: false,
-                    live_from_start: false,
-                    compress_video: false,
-                    download_playlist: false,
-                    referer: None,
-                    write_description: false,
-                };
-                let qm_clone = qm.clone();
-                tokio::spawn(async move {
-                    let _ = qm_clone.add_download(params).await;
-                });
-            }
-        }
-        Ok(())
-    })?)?;
+    jadm_rust.set(
+        "add_download",
+        lua.create_function(
+            move |_, (url, folder, category): (String, Option<String>, Option<String>)| {
+                if let Some(weak) = qm_add.get()
+                    && let Some(qm) = weak.upgrade()
+                {
+                    let default_folder =
+                        std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string()) + "/Downloads";
+                    let folder = folder.unwrap_or(default_folder);
+                    let params = AddDownloadParams {
+                        url,
+                        folder,
+                        category,
+                        format: None,
+                        mime_type: None,
+                        cookies: None,
+                        write_subs: false,
+                        embed_thumbnail: false,
+                        embed_chapters: false,
+                        netscape_cookies: None,
+                        user_agent: None,
+                        ghost_mode: false,
+                        engine: Some("aria2".to_string()),
+                        live_support: false,
+                        live_from_start: false,
+                        compress_video: false,
+                        download_playlist: false,
+                        referer: None,
+                        write_description: false,
+                    };
+                    let qm_clone = qm.clone();
+                    tokio::spawn(async move {
+                        let _ = qm_clone.add_download(params).await;
+                    });
+                }
+                Ok(())
+            },
+        )?,
+    )?;
 
     let qm_limit = qm_cell.clone();
-    jadm_rust.set("set_limit", lua.create_function(move |_, limit: u32| {
-        if let Some(weak) = qm_limit.get() {
-            if let Some(qm) = weak.upgrade() {
+    jadm_rust.set(
+        "set_limit",
+        lua.create_function(move |_, limit: u32| {
+            if let Some(weak) = qm_limit.get()
+                && let Some(qm) = weak.upgrade()
+            {
                 let qm_clone = qm.clone();
                 tokio::spawn(async move {
                     let _ = qm_clone.set_global_limit(limit).await;
                 });
             }
-        }
-        Ok(())
-    })?)?;
+            Ok(())
+        })?,
+    )?;
 
     let qm_get = qm_cell.clone();
-    jadm_rust.set("get_queue", lua.create_function(move |lua, _: ()| {
-        let mut list = Vec::new();
-        if let Some(weak) = qm_get.get() {
-            if let Some(qm) = weak.upgrade() {
+    jadm_rust.set(
+        "get_queue",
+        lua.create_function(move |lua, _: ()| {
+            let mut list = Vec::new();
+            if let Some(weak) = qm_get.get()
+                && let Some(qm) = weak.upgrade()
+            {
                 let queue = qm.get_queue();
                 for dl in queue {
                     let table = lua.create_table()?;
                     table.set("id", dl.download.id.to_string())?;
                     table.set("url", dl.download.url)?;
                     table.set("filename", dl.download.filename.unwrap_or_default())?;
-                    table.set("status", match dl.download.status {
-                        DownloadStatus::Downloading => "Downloading",
-                        DownloadStatus::Paused => "Paused",
-                        DownloadStatus::Queued => "Queued",
-                        DownloadStatus::Done => "Done",
-                        DownloadStatus::Failed => "Failed",
-                        DownloadStatus::Cancelled => "Cancelled",
-                    })?;
+                    table.set(
+                        "status",
+                        match dl.download.status {
+                            DownloadStatus::Downloading => "Downloading",
+                            DownloadStatus::Paused => "Paused",
+                            DownloadStatus::Queued => "Queued",
+                            DownloadStatus::Done => "Done",
+                            DownloadStatus::Failed => "Failed",
+                            DownloadStatus::Cancelled => "Cancelled",
+                        },
+                    )?;
                     table.set("size", dl.download.size.unwrap_or(0))?;
                     table.set("percent", dl.percent)?;
                     table.set("rate", dl.rate_bytes)?;
                     list.push(table);
                 }
             }
-        }
-        Ok(list)
-    })?)?;
+            Ok(list)
+        })?,
+    )?;
 
     // Initialize helper tables and registration functions
-    lua.load(r#"
+    lua.load(
+        r#"
         jadm = jadm or {}
         jadm._hooks = {
             on_download_start = {},
@@ -348,7 +390,9 @@ fn init_bindings(lua: &Lua, qm_cell: Arc<tokio::sync::OnceCell<Weak<QueueManager
         jadm.register_loop = function(callback)
             table.insert(jadm._loops, callback)
         end
-    "#).exec()?;
+    "#,
+    )
+    .exec()?;
 
     // Merge Rust functions into pre-initialized global `jadm` table
     let jadm_global: LuaTable = globals.get("jadm")?;
@@ -370,11 +414,15 @@ fn load_plugins(lua: &Lua, plugins_dir: &Path) -> Result<()> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
             let path = entry.path();
-            if path.extension().map_or(false, |ext| ext == "lua") {
+            if path.extension().is_some_and(|ext| ext == "lua") {
                 let content = std::fs::read_to_string(&path)?;
                 let name = path.file_name().unwrap().to_string_lossy();
-                lua.load(&content).set_name(name.as_ref()).exec()
-                    .map_err(|e| anyhow::anyhow!("Failed to load plugin: {}/{}: {}", subdir, name, e))?;
+                lua.load(&content)
+                    .set_name(name.as_ref())
+                    .exec()
+                    .map_err(|e| {
+                        anyhow::anyhow!("Failed to load plugin: {}/{}: {}", subdir, name, e)
+                    })?;
                 println!("[JADMan Lua] Loaded plugin: {}/{}", subdir, name);
             }
         }

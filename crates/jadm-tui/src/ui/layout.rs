@@ -1,12 +1,12 @@
+use crate::app::{App, CategoryFilter, InputMode, Panel};
+use crate::ui::theme;
 use ratatui::{
+    Frame,
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Cell, Clear, List, ListItem, Paragraph, Row, Table, Wrap},
-    Frame,
 };
-use crate::app::{App, CategoryFilter, InputMode, Panel};
-use crate::ui::theme;
 
 // ═══════════════════════════════════════════════════════════════════
 //  Main render entry-point
@@ -20,7 +20,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
     let outer = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3),  // header
+            Constraint::Length(3), // header
             Constraint::Min(0),    // body
             Constraint::Length(1), // status bar
         ])
@@ -63,8 +63,18 @@ fn render_header(f: &mut Frame, app: &App, area: Rect) {
 
     // Left: Logo
     let logo = Line::from(vec![
-        Span::styled("  JAD", Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD)),
-        Span::styled("Man", Style::default().fg(theme::TEXT_BRIGHT).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "  JAD",
+            Style::default()
+                .fg(theme::ACCENT)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            "Man",
+            Style::default()
+                .fg(theme::TEXT_BRIGHT)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled("  Download Manager", Style::default().fg(theme::TEXT_DIM)),
     ]);
     f.render_widget(Paragraph::new(logo), header_chunks[0]);
@@ -123,21 +133,10 @@ fn render_body(f: &mut Frame, app: &mut App, area: Rect) {
 // ═══════════════════════════════════════════════════════════════════
 fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
     let keys = match app.input_mode {
-        InputMode::AddUrl => vec![
-            ("Enter", "Submit"),
-            ("Esc", "Cancel"),
-        ],
-        InputMode::ConfirmDelete => vec![
-            ("y", "Confirm"),
-            ("n/Esc", "Cancel"),
-        ],
-        InputMode::Help => vec![
-            ("Any key", "Close"),
-        ],
-        InputMode::CookiePassword => vec![
-            ("Enter", "Submit"),
-            ("Esc", "Cancel"),
-        ],
+        InputMode::AddUrl => vec![("Enter", "Submit"), ("Esc", "Cancel")],
+        InputMode::ConfirmDelete => vec![("y", "Confirm"), ("n/Esc", "Cancel")],
+        InputMode::Help => vec![("Any key", "Close")],
+        InputMode::CookiePassword => vec![("Enter", "Submit"), ("Esc", "Cancel")],
         InputMode::Normal => vec![
             ("q", "Quit"),
             ("j/k", "Navigate"),
@@ -180,8 +179,7 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
         ));
     }
 
-    let bar = Paragraph::new(Line::from(spans))
-        .style(Style::default().bg(theme::SURFACE));
+    let bar = Paragraph::new(Line::from(spans)).style(Style::default().bg(theme::SURFACE));
     f.render_widget(bar, area);
 }
 
@@ -196,7 +194,9 @@ fn render_categories(f: &mut Frame, app: &App, area: Rect) {
         .title(Span::styled(
             " Categories ",
             if is_active {
-                Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(theme::ACCENT)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(theme::TEXT)
             },
@@ -211,16 +211,20 @@ fn render_categories(f: &mut Frame, app: &App, area: Rect) {
         .map(|(i, filter)| {
             let count = match filter {
                 CategoryFilter::All => app.downloads.len(),
-                _ => app.downloads.iter().filter(|dv| filter.matches(&dv.download.status)).count(),
+                _ => app
+                    .downloads
+                    .iter()
+                    .filter(|dv| filter.matches(&dv.download.status))
+                    .count(),
             };
 
             let (icon, color) = match filter {
-                CategoryFilter::All         => ("▣ ", theme::TEXT),
+                CategoryFilter::All => ("▣ ", theme::TEXT),
                 CategoryFilter::Downloading => ("↓ ", theme::STATUS_DOWNLOADING),
-                CategoryFilter::Finished    => ("✓ ", theme::STATUS_DONE),
-                CategoryFilter::Paused      => ("⏸ ", theme::STATUS_PAUSED),
-                CategoryFilter::Failed      => ("✗ ", theme::STATUS_FAILED),
-                CategoryFilter::Queued      => ("◦ ", theme::STATUS_QUEUED),
+                CategoryFilter::Finished => ("✓ ", theme::STATUS_DONE),
+                CategoryFilter::Paused => ("⏸ ", theme::STATUS_PAUSED),
+                CategoryFilter::Failed => ("✗ ", theme::STATUS_FAILED),
+                CategoryFilter::Queued => ("◦ ", theme::STATUS_QUEUED),
             };
 
             let style = if i == app.category_index {
@@ -232,7 +236,10 @@ fn render_categories(f: &mut Frame, app: &App, area: Rect) {
             ListItem::new(Line::from(vec![
                 Span::styled(icon, Style::default().fg(color)),
                 Span::styled(filter.label(), Style::default().fg(theme::TEXT)),
-                Span::styled(format!(" ({})", count), Style::default().fg(theme::TEXT_DIM)),
+                Span::styled(
+                    format!(" ({})", count),
+                    Style::default().fg(theme::TEXT_DIM),
+                ),
             ]))
             .style(style)
         })
@@ -256,7 +263,9 @@ fn render_download_list(f: &mut Frame, app: &App, area: Rect) {
         .title(Span::styled(
             format!(" {} ({}) ", filter_label, filtered.len()),
             if is_active {
-                Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(theme::ACCENT)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(theme::TEXT)
             },
@@ -296,25 +305,23 @@ fn render_download_list(f: &mut Frame, app: &App, area: Rect) {
 
             // Smart filename truncation (preserve extension)
             let max_name_len = 28;
-            let raw_name = dl
-                .filename
-                .clone()
-                .unwrap_or_else(|| {
-                    // Show last path segment of URL
-                    dl.url
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or(&dl.url)
-                        .to_string()
-                });
+            let raw_name = dl.filename.clone().unwrap_or_else(|| {
+                // Show last path segment of URL
+                dl.url.rsplit('/').next().unwrap_or(&dl.url).to_string()
+            });
             let display_name = truncate_filename(&raw_name, max_name_len);
 
-            let is_streaming = dl.live_support && (dl.size.is_none() || dl.size == Some(0)) && dl.status == jadm_common::types::DownloadStatus::Downloading;
+            let is_streaming = dl.live_support
+                && (dl.size.is_none() || dl.size == Some(0))
+                && dl.status == jadm_common::types::DownloadStatus::Downloading;
 
             let progress_bar = if is_streaming {
-                Line::from(vec![
-                    Span::styled("📡 STREAMING", Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD)),
-                ])
+                Line::from(vec![Span::styled(
+                    "📡 STREAMING",
+                    Style::default()
+                        .fg(theme::ACCENT)
+                        .add_modifier(Modifier::BOLD),
+                )])
             } else {
                 mini_progress_bar(view.percent, 12)
             };
@@ -322,9 +329,7 @@ fn render_download_list(f: &mut Frame, app: &App, area: Rect) {
             let size_str = if is_streaming {
                 format_size(dl.downloaded)
             } else {
-                dl.size
-                    .map(|s| format_size(s))
-                    .unwrap_or_else(|| "—".to_string())
+                dl.size.map(format_size).unwrap_or_else(|| "—".to_string())
             };
             let rate_str = if view.rate_bytes > 0 {
                 format!("{}/s", format_size(view.rate_bytes))
@@ -335,7 +340,7 @@ fn render_download_list(f: &mut Frame, app: &App, area: Rect) {
                 "Live".to_string()
             } else {
                 view.eta_secs
-                    .map(|s| format_duration(s))
+                    .map(format_duration)
                     .unwrap_or_else(|| "—".to_string())
             };
 
@@ -361,12 +366,12 @@ fn render_download_list(f: &mut Frame, app: &App, area: Rect) {
     let table = Table::new(
         rows,
         [
-            Constraint::Min(20),           // Name
-            Constraint::Length(16),         // Progress
-            Constraint::Length(10),         // Size
-            Constraint::Length(10),         // Rate
-            Constraint::Length(8),          // ETA
-            Constraint::Length(13),         // Status
+            Constraint::Min(20),    // Name
+            Constraint::Length(16), // Progress
+            Constraint::Length(10), // Size
+            Constraint::Length(10), // Rate
+            Constraint::Length(8),  // ETA
+            Constraint::Length(13), // Status
         ],
     )
     .header(header)
@@ -386,7 +391,9 @@ fn render_detail(f: &mut Frame, app: &App, area: Rect) {
         .title(Span::styled(
             " Detail ",
             if is_active {
-                Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(theme::ACCENT)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(theme::TEXT)
             },
@@ -395,9 +402,10 @@ fn render_detail(f: &mut Frame, app: &App, area: Rect) {
 
     let selected = app.selected_download();
     if selected.is_none() {
-        let empty_msg = Paragraph::new(Line::from(vec![
-            Span::styled("No download selected", Style::default().fg(theme::TEXT_DIM)),
-        ]))
+        let empty_msg = Paragraph::new(Line::from(vec![Span::styled(
+            "No download selected",
+            Style::default().fg(theme::TEXT_DIM),
+        )]))
         .block(block)
         .alignment(Alignment::Center);
         f.render_widget(empty_msg, area);
@@ -415,17 +423,20 @@ fn render_detail(f: &mut Frame, app: &App, area: Rect) {
             Constraint::Length(3),  // progress bar
             Constraint::Length(10), // info fields
             Constraint::Length(7),  // Files list
-            Constraint::Min(0),    // preview
+            Constraint::Min(0),     // preview
         ])
         .split(inner);
 
     // ── Progress bar ──
-    let is_streaming = dl.live_support && (dl.size.is_none() || dl.size == Some(0)) && dl.status == jadm_common::types::DownloadStatus::Downloading;
+    let is_streaming = dl.live_support
+        && (dl.size.is_none() || dl.size == Some(0))
+        && dl.status == jadm_common::types::DownloadStatus::Downloading;
     render_detail_progress(f, view.percent, is_streaming, detail_chunks[0]);
 
     // ── Files list data ──
     let matching_files = get_download_files(dl);
-    let total_size_on_disk: u64 = matching_files.iter()
+    let total_size_on_disk: u64 = matching_files
+        .iter()
         .filter(|f| f.status == "Done" || f.status == "Downloading")
         .map(|f| f.size)
         .sum();
@@ -437,17 +448,19 @@ fn render_detail(f: &mut Frame, app: &App, area: Rect) {
     let value_style = Style::default().fg(theme::TEXT_BRIGHT);
     let dim_style = Style::default().fg(theme::TEXT_DIM);
 
-    let display_size = if dl.status == jadm_common::types::DownloadStatus::Done && total_size_on_disk > 0 {
-        total_size_on_disk
-    } else {
-        dl.size.unwrap_or(dl.downloaded)
-    };
-    
-    let display_downloaded = if dl.status == jadm_common::types::DownloadStatus::Done && total_size_on_disk > 0 {
-        total_size_on_disk
-    } else {
-        dl.downloaded
-    };
+    let display_size =
+        if dl.status == jadm_common::types::DownloadStatus::Done && total_size_on_disk > 0 {
+            total_size_on_disk
+        } else {
+            dl.size.unwrap_or(dl.downloaded)
+        };
+
+    let display_downloaded =
+        if dl.status == jadm_common::types::DownloadStatus::Done && total_size_on_disk > 0 {
+            total_size_on_disk
+        } else {
+            dl.downloaded
+        };
 
     let size_str = format_size(display_size);
     let dl_str = format_size(display_downloaded);
@@ -458,18 +471,18 @@ fn render_detail(f: &mut Frame, app: &App, area: Rect) {
     };
     let eta_str = view
         .eta_secs
-        .map(|s| format_duration(s))
+        .map(format_duration)
         .unwrap_or_else(|| "—".to_string());
     let added_str = dl.added_at.format("%b %d, %Y  %H:%M").to_string();
 
     let engine_icon = match dl.engine {
-        jadm_common::types::DownloadEngine::Aria2c          => "⚡ ",
-        jadm_common::types::DownloadEngine::Ytdlp           => "▶ ",
-        jadm_common::types::DownloadEngine::ChromeNative    => "🌐 ",
-        jadm_common::types::DownloadEngine::Camoufox        => "🦊 ",
-        jadm_common::types::DownloadEngine::BrowserFetch    => "📡 ",
+        jadm_common::types::DownloadEngine::Aria2c => "⚡ ",
+        jadm_common::types::DownloadEngine::Ytdlp => "▶ ",
+        jadm_common::types::DownloadEngine::ChromeNative => "🌐 ",
+        jadm_common::types::DownloadEngine::Camoufox => "🦊 ",
+        jadm_common::types::DownloadEngine::BrowserFetch => "📡 ",
         jadm_common::types::DownloadEngine::DebuggerCapture => "🔍 ",
-        jadm_common::types::DownloadEngine::WebGLCapture    => "🎮 ",
+        jadm_common::types::DownloadEngine::WebGLCapture => "🎮 ",
     };
 
     let status_color = theme::status_color(&dl.status);
@@ -477,7 +490,13 @@ fn render_detail(f: &mut Frame, app: &App, area: Rect) {
     let mut info_lines: Vec<Line> = vec![
         Line::from(vec![
             Span::styled("  URL       ", label_style),
-            Span::styled(truncate_str(&dl.url, (detail_chunks[1].width as usize).saturating_sub(14)), dim_style),
+            Span::styled(
+                truncate_str(
+                    &dl.url,
+                    (detail_chunks[1].width as usize).saturating_sub(14),
+                ),
+                dim_style,
+            ),
         ]),
         Line::from(vec![
             Span::styled("  Folder    ", label_style),
@@ -516,7 +535,9 @@ fn render_detail(f: &mut Frame, app: &App, area: Rect) {
             Span::styled("  Status    ", label_style),
             Span::styled(
                 dl.status.to_string(),
-                Style::default().fg(status_color).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(status_color)
+                    .add_modifier(Modifier::BOLD),
             ),
         ]),
         Line::from(vec![
@@ -528,7 +549,10 @@ fn render_detail(f: &mut Frame, app: &App, area: Rect) {
     // Show error in red if present
     if let Some(err) = &dl.error {
         info_lines.push(Line::from(vec![
-            Span::styled("  Error     ", Style::default().fg(theme::RED).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "  Error     ",
+                Style::default().fg(theme::RED).add_modifier(Modifier::BOLD),
+            ),
             Span::styled(err.clone(), Style::default().fg(theme::RED)),
         ]));
     }
@@ -540,7 +564,10 @@ fn render_detail(f: &mut Frame, app: &App, area: Rect) {
     let files_block = Block::default()
         .borders(Borders::TOP)
         .border_style(Style::default().fg(theme::BORDER))
-        .title(Span::styled(" Files ", Style::default().fg(theme::TEXT_DIM)))
+        .title(Span::styled(
+            " Files ",
+            Style::default().fg(theme::TEXT_DIM),
+        ))
         .style(theme::base_style());
 
     let mut files_lines = Vec::new();
@@ -550,7 +577,7 @@ fn render_detail(f: &mut Frame, app: &App, area: Rect) {
         } else {
             "—".to_string()
         };
-        
+
         let status_style = match f_item.status.as_str() {
             "Done" | "Embedded in video" => Style::default().fg(theme::GREEN),
             "Downloading" => Style::default().fg(theme::ACCENT),
@@ -561,7 +588,13 @@ fn render_detail(f: &mut Frame, app: &App, area: Rect) {
 
         files_lines.push(Line::from(vec![
             Span::styled("  • ", Style::default().fg(theme::TEXT_DIM)),
-            Span::styled(truncate_str(&f_item.name, (detail_chunks[2].width as usize).saturating_sub(30)), Style::default().fg(theme::TEXT_BRIGHT)),
+            Span::styled(
+                truncate_str(
+                    &f_item.name,
+                    (detail_chunks[2].width as usize).saturating_sub(30),
+                ),
+                Style::default().fg(theme::TEXT_BRIGHT),
+            ),
             Span::styled("  ", Style::default().fg(theme::TEXT_DIM)),
             Span::styled(size_info, Style::default().fg(theme::TEXT_DIM)),
             Span::styled("  [", Style::default().fg(theme::TEXT_DIM)),
@@ -577,18 +610,27 @@ fn render_detail(f: &mut Frame, app: &App, area: Rect) {
     let preview_block = Block::default()
         .borders(Borders::TOP)
         .border_style(Style::default().fg(theme::BORDER))
-        .title(Span::styled(" Preview ", Style::default().fg(theme::TEXT_DIM)))
+        .title(Span::styled(
+            " Preview ",
+            Style::default().fg(theme::TEXT_DIM),
+        ))
         .style(theme::base_style());
 
     // Locate the filename of the main media file if database has None or empty
-    let main_filename = dl.filename.as_ref().filter(|f| !f.is_empty()).cloned().or_else(|| {
-        matching_files.iter()
-            .find(|f_item| f_item.name.contains("(Video)"))
-            .map(|f_item| {
-                // Strip the suffix " (Video)"
-                f_item.name.replace(" (Video)", "")
-            })
-    });
+    let main_filename = dl
+        .filename
+        .as_ref()
+        .filter(|f| !f.is_empty())
+        .cloned()
+        .or_else(|| {
+            matching_files
+                .iter()
+                .find(|f_item| f_item.name.contains("(Video)"))
+                .map(|f_item| {
+                    // Strip the suffix " (Video)"
+                    f_item.name.replace(" (Video)", "")
+                })
+        });
 
     if let Some(filename) = &main_filename {
         let path = format!("{}/{}", dl.folder, filename);
@@ -650,9 +692,12 @@ fn render_detail(f: &mut Frame, app: &App, area: Rect) {
 fn render_detail_progress(f: &mut Frame, percent: u8, is_streaming: bool, area: Rect) {
     if is_streaming {
         let text = "  📡 STREAMING LIVE... (Press 's' to Stop & save to file)";
-        let spans = vec![
-            Span::styled(text, Style::default().fg(theme::ACCENT).add_modifier(Modifier::BOLD)),
-        ];
+        let spans = vec![Span::styled(
+            text,
+            Style::default()
+                .fg(theme::ACCENT)
+                .add_modifier(Modifier::BOLD),
+        )];
         let line = Line::from(spans);
         f.render_widget(Paragraph::new(line), area);
         return;
@@ -686,17 +731,12 @@ fn render_detail_progress(f: &mut Frame, percent: u8, is_streaming: bool, area: 
     ));
     if filled < width {
         let rest: String = bar.chars().skip(filled).collect();
-        spans.push(Span::styled(
-            rest,
-            Style::default().fg(theme::BORDER),
-        ));
+        spans.push(Span::styled(rest, Style::default().fg(theme::BORDER)));
     }
 
     spans.push(Span::styled(
         format!(" {}%", percent),
-        Style::default()
-            .fg(color)
-            .add_modifier(Modifier::BOLD),
+        Style::default().fg(color).add_modifier(Modifier::BOLD),
     ));
 
     let line = Line::from(spans);
@@ -803,9 +843,7 @@ fn render_confirm_delete_popup(f: &mut Frame, app: &App) {
         .border_style(Style::default().fg(theme::RED))
         .title(Span::styled(
             " Confirm Delete ",
-            Style::default()
-                .fg(theme::RED)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(theme::RED).add_modifier(Modifier::BOLD),
         ))
         .style(Style::default().bg(theme::SURFACE));
 
@@ -830,9 +868,7 @@ fn render_confirm_delete_popup(f: &mut Frame, app: &App) {
         Span::styled("  Delete file ", Style::default().fg(theme::TEXT)),
         Span::styled(
             truncate_str(&name, 30),
-            Style::default()
-                .fg(theme::RED)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(theme::RED).add_modifier(Modifier::BOLD),
         ),
         Span::styled(" from disk?", Style::default().fg(theme::TEXT)),
     ]));
@@ -960,10 +996,7 @@ fn mini_progress_bar(percent: u8, width: usize) -> Line<'static> {
     Line::from(vec![
         Span::styled(bar_filled, Style::default().fg(color)),
         Span::styled(bar_empty, Style::default().fg(theme::BORDER)),
-        Span::styled(
-            format!("{:>3}%", percent),
-            Style::default().fg(color),
-        ),
+        Span::styled(format!("{:>3}%", percent), Style::default().fg(color)),
     ])
 }
 
@@ -1036,7 +1069,7 @@ struct DownloadFileDetails {
 fn get_download_files(dl: &jadm_common::types::Download) -> Vec<DownloadFileDetails> {
     use std::path::Path;
     let mut files = Vec::new();
-    
+
     let filename_opt = dl.filename.as_ref().filter(|f| !f.is_empty());
     let stem = if let Some(filename) = filename_opt {
         let p = Path::new(filename);
@@ -1060,44 +1093,49 @@ fn get_download_files(dl: &jadm_common::types::Download) -> Vec<DownloadFileDeta
     let mut subs_file_found = false;
     let mut thumb_file_found = false;
 
-    if folder_path.exists() && folder_path.is_dir() {
-        if let Ok(entries) = std::fs::read_dir(folder_path) {
-            for entry in entries.flatten() {
-                if let Ok(file_type) = entry.file_type() {
-                    if file_type.is_file() {
-                        let name = entry.file_name().to_string_lossy().into_owned();
-                        if name.starts_with(&stem) {
-                            if let Ok(metadata) = entry.metadata() {
-                                let size = metadata.len();
-                                let ext = Path::new(&name).extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
-                                
-                                let file_label = if ext == "vtt" || ext == "srt" || ext == "ass" {
-                                    subs_file_found = true;
-                                    "Subtitle".to_string()
-                                } else if ext == "jpg" || ext == "png" || ext == "webp" {
-                                    thumb_file_found = true;
-                                    "Thumbnail".to_string()
-                                } else {
-                                    main_file_found = true;
-                                    "Video".to_string()
-                                };
+    if folder_path.exists()
+        && folder_path.is_dir()
+        && let Ok(entries) = std::fs::read_dir(folder_path)
+    {
+        for entry in entries.flatten() {
+            if let Ok(file_type) = entry.file_type()
+                && file_type.is_file()
+            {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with(&stem)
+                    && let Ok(metadata) = entry.metadata()
+                {
+                    let size = metadata.len();
+                    let ext = Path::new(&name)
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_lowercase();
 
-                                let status = match dl.status {
-                                    jadm_common::types::DownloadStatus::Done => "Done".to_string(),
-                                    jadm_common::types::DownloadStatus::Failed => "Failed".to_string(),
-                                    jadm_common::types::DownloadStatus::Cancelled => "Cancelled".to_string(),
-                                    jadm_common::types::DownloadStatus::Paused => "Paused".to_string(),
-                                    _ => "Downloading".to_string(),
-                                };
+                    let file_label = if ext == "vtt" || ext == "srt" || ext == "ass" {
+                        subs_file_found = true;
+                        "Subtitle".to_string()
+                    } else if ext == "jpg" || ext == "png" || ext == "webp" {
+                        thumb_file_found = true;
+                        "Thumbnail".to_string()
+                    } else {
+                        main_file_found = true;
+                        "Video".to_string()
+                    };
 
-                                files.push(DownloadFileDetails {
-                                    name: format!("{} ({})", name, file_label),
-                                    size,
-                                    status,
-                                });
-                            }
-                        }
-                    }
+                    let status = match dl.status {
+                        jadm_common::types::DownloadStatus::Done => "Done".to_string(),
+                        jadm_common::types::DownloadStatus::Failed => "Failed".to_string(),
+                        jadm_common::types::DownloadStatus::Cancelled => "Cancelled".to_string(),
+                        jadm_common::types::DownloadStatus::Paused => "Paused".to_string(),
+                        _ => "Downloading".to_string(),
+                    };
+
+                    files.push(DownloadFileDetails {
+                        name: format!("{} ({})", name, file_label),
+                        size,
+                        status,
+                    });
                 }
             }
         }
@@ -1105,7 +1143,9 @@ fn get_download_files(dl: &jadm_common::types::Download) -> Vec<DownloadFileDeta
 
     // Add virtual assets if they are requested but not found as standalone files on disk
     if !main_file_found {
-        let expected_name = filename_opt.cloned().unwrap_or_else(|| format!("{}.(ext)", stem));
+        let expected_name = filename_opt
+            .cloned()
+            .unwrap_or_else(|| format!("{}.(ext)", stem));
         let status = match dl.status {
             jadm_common::types::DownloadStatus::Done => "Done".to_string(),
             jadm_common::types::DownloadStatus::Failed => "Failed".to_string(),
@@ -1142,7 +1182,13 @@ fn get_download_files(dl: &jadm_common::types::Download) -> Vec<DownloadFileDeta
             jadm_common::types::DownloadStatus::Failed => "Failed".to_string(),
             jadm_common::types::DownloadStatus::Cancelled => "Cancelled".to_string(),
             jadm_common::types::DownloadStatus::Paused => "Paused".to_string(),
-            _ => if thumb_file_found { "Downloading".to_string() } else { "Pending".to_string() },
+            _ => {
+                if thumb_file_found {
+                    "Downloading".to_string()
+                } else {
+                    "Pending".to_string()
+                }
+            }
         };
         if !thumb_file_found || dl.status == jadm_common::types::DownloadStatus::Done {
             files.push(DownloadFileDetails {

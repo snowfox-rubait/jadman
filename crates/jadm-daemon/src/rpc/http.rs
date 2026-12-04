@@ -1,25 +1,98 @@
-use axum::{
-    routing::{get, post},
-    Router, Json, extract::State,
-    http::{StatusCode, HeaderMap, HeaderValue, header},
-    response::IntoResponse,
-    extract::Multipart,
-};
+use crate::queue::manager::{AddDownloadParams, QueueManager};
 use axum::extract::FromRequest;
-use std::sync::Arc;
-use crate::queue::manager::{QueueManager, AddDownloadParams};
-use serde::{Deserialize, Serialize};
-use uuid::Uuid;
+use axum::{
+    Json, Router,
+    extract::Multipart,
+    extract::State,
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::IntoResponse,
+    routing::{get, post},
+};
 use jadm_common::types::DownloadStatus;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct HttpRpcServer {
     queue_manager: Arc<QueueManager>,
+    token: String,
+    session_id: String,
 }
 
-pub async fn run_http_server(queue_manager: Arc<QueueManager>, _config: Arc<crate::config::Config>) -> anyhow::Result<()> {
+fn constant_time_eq(left: &str, right: &str) -> bool {
+    let left = left.as_bytes();
+    let right = right.as_bytes();
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right.iter()) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
+fn host_origin_allowed(headers: &HeaderMap) -> bool {
+    let host_allowed = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(|host| matches!(host, "127.0.0.1:6246" | "localhost:6246" | "[::1]:6246"))
+        .unwrap_or(false);
+    if !host_allowed {
+        return false;
+    }
+    match headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+    {
+        Some(origin) => matches!(origin, "http://127.0.0.1:6246" | "http://localhost:6246"),
+        None => true,
+    }
+}
+
+fn is_authorized(headers: &HeaderMap, state: &HttpRpcServer) -> bool {
+    if !host_origin_allowed(headers) {
+        return false;
+    }
+    if let Some(auth) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        && let Some(token) = auth.strip_prefix("Bearer ")
+    {
+        return constant_time_eq(token, &state.token);
+    }
+    if let Some(cookie) = headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+    {
+        for pair in cookie.split(';') {
+            if let Some(session) = pair.trim().strip_prefix("SID=") {
+                return constant_time_eq(session, &state.session_id);
+            }
+        }
+    }
+    false
+}
+
+fn password_matches(body: &[u8], token: &str) -> bool {
+    for (key, value) in url::form_urlencoded::parse(body) {
+        if key == "password" {
+            return constant_time_eq(&value, token);
+        }
+    }
+    false
+}
+
+pub async fn run_http_server(
+    queue_manager: Arc<QueueManager>,
+    _config: Arc<crate::config::Config>,
+    token: String,
+) -> anyhow::Result<()> {
     let state = HttpRpcServer {
         queue_manager,
+        token,
+        session_id: Uuid::new_v4().to_string().replace("-", ""),
     };
 
     let app = Router::new()
@@ -37,17 +110,42 @@ pub async fn run_http_server(queue_manager: Arc<QueueManager>, _config: Arc<crat
     Ok(())
 }
 
-async fn login_handler() -> impl IntoResponse {
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::SET_COOKIE,
-        HeaderValue::from_static("SID=JADMAN_SESSION_MOCK_ID; Path=/; HttpOnly;")
+async fn login_handler(
+    State(state): State<HttpRpcServer>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> impl IntoResponse {
+    if !host_origin_allowed(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let bearer_ok = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|auth| auth.strip_prefix("Bearer "))
+        .map(|token| constant_time_eq(token, &state.token))
+        .unwrap_or(false);
+    if !bearer_ok && !password_matches(&body, &state.token) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let cookie = format!(
+        "SID={}; Path=/; HttpOnly; SameSite=Strict",
+        state.session_id
     );
-    (StatusCode::OK, headers, "Ok.")
+    let mut response_headers = HeaderMap::new();
+    if let Ok(value) = HeaderValue::from_str(&cookie) {
+        response_headers.insert(header::SET_COOKIE, value);
+    }
+    (StatusCode::OK, response_headers, "Ok.").into_response()
 }
 
-async fn webapi_version_handler() -> &'static str {
-    "2.0"
+async fn webapi_version_handler(
+    State(state): State<HttpRpcServer>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !is_authorized(&headers, &state) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    "2.0".into_response()
 }
 
 #[derive(Serialize)]
@@ -64,14 +162,18 @@ struct QbittorrentInfo {
 
 async fn torrents_info_handler(
     State(state): State<HttpRpcServer>,
-) -> Json<Vec<QbittorrentInfo>> {
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !is_authorized(&headers, &state) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let downloads = state.queue_manager.get_queue();
     let mut list = Vec::new();
     for dl in downloads {
         let hash = format!("00000000{}", dl.download.id.simple());
         let size = dl.download.size.unwrap_or(0) as i64;
         let progress = dl.percent as f64 / 100.0;
-        
+
         let state_str = match dl.download.status {
             DownloadStatus::Downloading => "downloading",
             DownloadStatus::Paused => "paused",
@@ -79,11 +181,16 @@ async fn torrents_info_handler(
             DownloadStatus::Done => "completed",
             DownloadStatus::Failed => "error",
             DownloadStatus::Cancelled => "paused",
-        }.to_string();
+        }
+        .to_string();
 
         list.push(QbittorrentInfo {
             hash,
-            name: dl.download.filename.clone().unwrap_or_else(|| "Unknown".to_string()),
+            name: dl
+                .download
+                .filename
+                .clone()
+                .unwrap_or_else(|| "Unknown".to_string()),
             size,
             progress,
             dlspeed: dl.rate_bytes as i64,
@@ -92,7 +199,7 @@ async fn torrents_info_handler(
             category: dl.download.category.clone().unwrap_or_default(),
         });
     }
-    Json(list)
+    Json(list).into_response()
 }
 
 #[derive(Deserialize)]
@@ -108,11 +215,16 @@ async fn torrents_add_handler(
     headers: HeaderMap,
     body: axum::body::Body,
 ) -> impl IntoResponse {
-    let content_type = headers.get(header::CONTENT_TYPE)
+    if !is_authorized(&headers, &state) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
 
-    let default_folder = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string()) + "/Downloads";
+    let default_folder =
+        std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string()) + "/Downloads";
     let mut savepath = default_folder;
     let mut category = None;
     let mut urls = Vec::new();
@@ -137,15 +249,14 @@ async fn torrents_add_handler(
                     if let Ok(val) = field.text().await {
                         urls.extend(val.lines().map(|s| s.trim().to_string()));
                     }
-                } else if name == "torrents" {
-                    if let Ok(bytes) = field.bytes().await {
-                        if !bytes.is_empty() {
-                            let temp_dir = std::env::temp_dir();
-                            let torrent_path = temp_dir.join(format!("jadman_{}.torrent", Uuid::new_v4()));
-                            if std::fs::write(&torrent_path, &bytes).is_ok() {
-                                urls.push(torrent_path.to_string_lossy().to_string());
-                            }
-                        }
+                } else if name == "torrents"
+                    && let Ok(bytes) = field.bytes().await
+                    && !bytes.is_empty()
+                {
+                    let temp_dir = std::env::temp_dir();
+                    let torrent_path = temp_dir.join(format!("jadman_{}.torrent", Uuid::new_v4()));
+                    if std::fs::write(&torrent_path, &bytes).is_ok() {
+                        urls.push(torrent_path.to_string_lossy().to_string());
                     }
                 }
             }
@@ -166,7 +277,9 @@ async fn torrents_add_handler(
     }
 
     for url in urls {
-        if url.is_empty() { continue; }
+        if url.is_empty() {
+            continue;
+        }
         let params = AddDownloadParams {
             url,
             folder: savepath.clone(),
@@ -191,16 +304,20 @@ async fn torrents_add_handler(
         let _ = state.queue_manager.add_download(params).await;
     }
 
-    StatusCode::OK
+    StatusCode::OK.into_response()
 }
 
 async fn torrents_delete_handler(
     State(state): State<HttpRpcServer>,
+    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> impl IntoResponse {
+    if !is_authorized(&headers, &state) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let mut hashes_str = String::new();
     let mut delete_files = false;
-    
+
     for (k, v) in url::form_urlencoded::parse(&body) {
         if k == "hashes" {
             hashes_str = v.into_owned();
@@ -208,25 +325,33 @@ async fn torrents_delete_handler(
             delete_files = v == "true";
         }
     }
-    
+
     let hashes: Vec<&str> = hashes_str.split(',').collect();
     let downloads = state.queue_manager.get_queue();
-    
+
     for hash in hashes {
         let hash = hash.trim().to_lowercase();
-        if hash.is_empty() { continue; }
-        
+        if hash.is_empty() {
+            continue;
+        }
+
         for dl in &downloads {
             let dl_hash = format!("00000000{}", dl.download.id.simple());
             if dl_hash.to_lowercase() == hash {
-                println!("[JADMan HTTP] Deleting download '{}' (hash: {})", dl.download.id, hash);
-                let _ = state.queue_manager.delete_download(dl.download.id, delete_files).await;
+                println!(
+                    "[JADMan HTTP] Deleting download '{}' (hash: {})",
+                    dl.download.id, hash
+                );
+                let _ = state
+                    .queue_manager
+                    .delete_download(dl.download.id, delete_files)
+                    .await;
                 break;
             }
         }
     }
-    
-    StatusCode::OK
+
+    StatusCode::OK.into_response()
 }
 
 async fn stream_media_handler(
@@ -234,6 +359,11 @@ async fn stream_media_handler(
     axum::extract::Path(id_str): axum::extract::Path<String>,
     req: axum::http::Request<axum::body::Body>,
 ) -> impl IntoResponse {
+    // The unguessable download UUID is the stream capability for media
+    // players that cannot send session cookies; the Host/Origin guard still applies.
+    if !host_origin_allowed(req.headers()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let id = match Uuid::parse_str(&id_str) {
         Ok(u) => u,
         Err(_) => return StatusCode::BAD_REQUEST.into_response(),
@@ -250,7 +380,11 @@ async fn stream_media_handler(
         None => return StatusCode::NOT_FOUND.into_response(),
     };
 
-    let filepath = std::path::PathBuf::from(dl_view.download.folder).join(filename);
+    let filepath =
+        match crate::queue::manager::contained_file_path(&dl_view.download.folder, &filename) {
+            Some(path) => path,
+            None => return StatusCode::NOT_FOUND.into_response(),
+        };
     if !filepath.exists() {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -260,5 +394,50 @@ async fn stream_media_handler(
     match service.call(req).await {
         Ok(res) => res.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers_with(host: &str, origin: Option<&str>) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_str(host).unwrap());
+        if let Some(origin) = origin {
+            headers.insert(header::ORIGIN, HeaderValue::from_str(origin).unwrap());
+        }
+        headers
+    }
+
+    #[test]
+    fn host_origin_guard_rejects_foreign_host_and_origin() {
+        assert!(host_origin_allowed(&headers_with("127.0.0.1:6246", None)));
+        assert!(host_origin_allowed(&headers_with(
+            "localhost:6246",
+            Some("http://localhost:6246")
+        )));
+        assert!(!host_origin_allowed(&headers_with(
+            "evil.example:6246",
+            None
+        )));
+        assert!(!host_origin_allowed(&headers_with(
+            "127.0.0.1:6246",
+            Some("https://evil.example")
+        )));
+        assert!(!host_origin_allowed(&HeaderMap::new()));
+    }
+
+    #[test]
+    fn password_matches_only_exact_token() {
+        assert!(password_matches(
+            b"username=jadm&password=test-token",
+            "test-token"
+        ));
+        assert!(!password_matches(
+            b"username=jadm&password=wrong",
+            "test-token"
+        ));
+        assert!(!password_matches(b"username=jadm", "test-token"));
     }
 }

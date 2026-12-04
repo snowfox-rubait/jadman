@@ -1,5 +1,5 @@
-use serde::{Deserialize, Serialize};
 use crate::types::DownloadView;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,18 +62,30 @@ pub enum Request {
         #[serde(default)]
         referer: Option<String>,
     },
-    PauseDownload { id: Uuid },
-    ResumeDownload { id: Uuid },
-    StopDownload { id: Uuid },
-    SetCookiePassword { password: String },
-    DeleteDownload { 
-        id: Uuid, 
+    PauseDownload {
+        id: Uuid,
+    },
+    ResumeDownload {
+        id: Uuid,
+    },
+    StopDownload {
+        id: Uuid,
+    },
+    SetCookiePassword {
+        password: String,
+    },
+    DeleteDownload {
+        id: Uuid,
         #[serde(default)]
-        delete_file: bool 
+        delete_file: bool,
     },
     GetQueue,
-    GetDownload { id: Uuid },
-    SetSpeedLimit { bytes_per_sec: u64 },
+    GetDownload {
+        id: Uuid,
+    },
+    SetSpeedLimit {
+        bytes_per_sec: u64,
+    },
     MoveFile {
         source: String,
         destination: String,
@@ -102,18 +114,24 @@ pub enum Request {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Response {
-    Queue { downloads: Vec<DownloadView> },
-    Single { download: Box<DownloadView> },
+    Queue {
+        downloads: Vec<DownloadView>,
+    },
+    Single {
+        download: Box<DownloadView>,
+    },
     Formats {
         status: String,
         formats: Vec<FormatInfo>,
     },
-    Ok { 
+    Ok {
         status: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<uuid::Uuid>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         folder: Option<String>,
     },
-    Error { error: String },
+    Error {
+        error: String,
+    },
 }

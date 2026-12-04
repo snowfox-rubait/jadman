@@ -1,8 +1,8 @@
+use crate::proxy::ca::CertificateAuthority;
+use crate::proxy::mitm;
 use anyhow::Result;
 use std::sync::Arc;
 use tokio::net::TcpListener;
-use crate::proxy::ca::CertificateAuthority;
-use crate::proxy::mitm;
 
 pub struct ProxyServer {
     port: u16,
@@ -17,13 +17,16 @@ impl ProxyServer {
 
     pub async fn run(&self) -> Result<()> {
         let listener = TcpListener::bind(("127.0.0.1", self.port)).await?;
-        println!("Transparent TLS MITM Proxy listening on 127.0.0.1:{}", self.port);
+        println!(
+            "Transparent TLS MITM Proxy listening on 127.0.0.1:{}",
+            self.port
+        );
 
         loop {
             let (stream, addr) = listener.accept().await?;
             let ca = self.ca.clone();
             let mark = self.mark;
-            
+
             tokio::spawn(async move {
                 if let Err(e) = mitm::handle_connection(stream, ca, mark).await {
                     eprintln!("MITM error for {}: {:?}", addr, e);

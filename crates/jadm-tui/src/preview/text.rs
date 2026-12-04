@@ -1,12 +1,12 @@
-use syntect::easy::HighlightLines;
-use syntect::parsing::SyntaxSet;
-use syntect::highlighting::{Style, ThemeSet};
-use syntect::util::LinesWithEndings;
+use ratatui::style::{Color, Style as RatatuiStyle};
 use ratatui::text::{Line, Span, Text};
-use ratatui::style::{Style as RatatuiStyle, Color};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
+use syntect::easy::HighlightLines;
+use syntect::highlighting::{Style, ThemeSet};
+use syntect::parsing::SyntaxSet;
+use syntect::util::LinesWithEndings;
 
 pub struct TextPreviewer {
     ps: SyntaxSet,
@@ -34,7 +34,7 @@ impl TextPreviewer {
         };
         buffer.truncate(bytes_read);
 
-        if buffer.iter().any(|&b| b == 0) {
+        if buffer.contains(&0) {
             return Text::raw("  [Binary file — preview not available]");
         }
 
@@ -43,11 +43,13 @@ impl TextPreviewer {
         // Take first 100 lines for preview
         let preview_content: String = content.lines().take(100).collect::<Vec<_>>().join("\n");
 
-        let syntax = self.ps.find_syntax_for_file(path)
+        let syntax = self
+            .ps
+            .find_syntax_for_file(path)
             .ok()
             .flatten()
             .unwrap_or_else(|| self.ps.find_syntax_plain_text());
-        
+
         let mut h = HighlightLines::new(syntax, &self.ts.themes["base16-ocean.dark"]);
         let mut lines = Vec::new();
 
@@ -56,7 +58,10 @@ impl TextPreviewer {
             let mut spans = Vec::new();
             for (style, text) in ranges {
                 let fg = Color::Rgb(style.foreground.r, style.foreground.g, style.foreground.b);
-                spans.push(Span::styled(text.to_string(), RatatuiStyle::default().fg(fg)));
+                spans.push(Span::styled(
+                    text.to_string(),
+                    RatatuiStyle::default().fg(fg),
+                ));
             }
             lines.push(Line::from(spans));
         }

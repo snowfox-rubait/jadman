@@ -1,35 +1,71 @@
-mod db;
 mod aria2;
-mod ytdlp;
-mod queue;
-mod rpc;
-mod notify;
-mod scheduler;
-mod ffmpeg;
 mod clipboard;
 mod config;
+mod db;
 mod desktop;
-mod native_messaging;
-mod proxy;
+mod ffmpeg;
 mod lua;
+mod native_messaging;
+mod notify;
+mod proxy;
+mod queue;
+mod rpc;
+mod scheduler;
+mod ytdlp;
 
-use std::sync::Arc;
+use crate::config::Config;
 use crate::db::schema::init_db;
 use crate::queue::manager::QueueManager;
-use crate::config::Config;
+use std::sync::Arc;
 
+use crate::clipboard::monitor::ClipboardMonitor;
+use crate::proxy::ca::CertificateAuthority;
+use crate::proxy::network::NetworkIntercepter;
+use crate::proxy::server::ProxyServer;
+use crate::proxy::trust::TrustManager;
 use crate::rpc::unix::UnixRpcServer;
 use crate::scheduler::engine::SchedulerEngine;
-use crate::clipboard::monitor::ClipboardMonitor;
-use sqlx::sqlite::SqlitePoolOptions;
 use anyhow::Result;
-use tokio::time::{sleep, Duration};
 use directories::ProjectDirs;
+use sqlx::sqlite::SqlitePoolOptions;
 use std::fs;
-use crate::proxy::ca::CertificateAuthority;
-use crate::proxy::server::ProxyServer;
-use crate::proxy::network::NetworkIntercepter;
-use crate::proxy::trust::TrustManager;
+use tokio::time::{Duration, sleep};
+
+fn runtime_file(proj_dirs: &ProjectDirs, name: &str) -> std::path::PathBuf {
+    proj_dirs
+        .runtime_dir()
+        .map(|d| d.join(name))
+        .unwrap_or_else(|| {
+            #[cfg(unix)]
+            {
+                std::path::PathBuf::from(format!("/tmp/{name}"))
+            }
+            #[cfg(not(unix))]
+            {
+                std::env::temp_dir().join(name)
+            }
+        })
+}
+
+fn write_secret_file(path: &std::path::Path, secret: &str) -> std::io::Result<()> {
+    let tmp_path = path.with_extension("tmp");
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp_path)?;
+    use std::io::Write;
+    file.write_all(secret.as_bytes())?;
+    std::fs::rename(&tmp_path, path)
+}
+
+async fn write_secret_file_async(path: std::path::PathBuf, secret: String) -> Result<()> {
+    tokio::task::spawn_blocking(move || write_secret_file(&path, &secret)).await??;
+    Ok(())
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -77,7 +113,11 @@ async fn main() -> Result<()> {
                 // Chrome passes: chrome-extension://<id>/
                 // Firefox passes: <path-to-manifest> <extension-id>
                 // Check if any argument starts with chrome-extension:// or matches the Firefox extension ID.
-                if args.iter().any(|arg| arg.starts_with("chrome-extension://") || arg == "jadm@snowfox.com" || arg.contains("com.jadm.jadm.json")) {
+                if args.iter().any(|arg| {
+                    arg.starts_with("chrome-extension://")
+                        || arg == "jadm@snowfox.com"
+                        || arg.contains("com.jadm.jadm.json")
+                }) {
                     if let Err(e) = crate::native_messaging::run_native_host().await {
                         eprintln!("Native host error: {}", e);
                         std::process::exit(1);
@@ -95,31 +135,42 @@ async fn main() -> Result<()> {
         .ok_or_else(|| anyhow::anyhow!("Could not determine project directories"))?;
 
     // Check if another instance of the daemon is already running
-    let check_socket_path = proj_dirs.runtime_dir()
+    let check_socket_path = proj_dirs
+        .runtime_dir()
         .map(|d| d.join("jadm.sock"))
         .unwrap_or_else(|| {
             #[cfg(unix)]
-            { std::path::PathBuf::from("/tmp/jadm.sock") }
+            {
+                std::path::PathBuf::from("/tmp/jadm.sock")
+            }
             #[cfg(not(unix))]
-            { std::env::temp_dir().join("jadm.sock") }
+            {
+                std::env::temp_dir().join("jadm.sock")
+            }
         });
     #[cfg(unix)]
     {
-        if tokio::net::UnixStream::connect(&check_socket_path).await.is_ok() {
+        if tokio::net::UnixStream::connect(&check_socket_path)
+            .await
+            .is_ok()
+        {
             println!("Another instance of jadm-daemon is already running.");
             return Ok(());
         }
     }
     #[cfg(not(unix))]
     {
-        if tokio::net::TcpStream::connect("127.0.0.1:6245").await.is_ok() {
+        if tokio::net::TcpStream::connect("127.0.0.1:6245")
+            .await
+            .is_ok()
+        {
             println!("Another instance of jadm-daemon is already running.");
             return Ok(());
         }
     }
     let data_dir = proj_dirs.data_dir();
     fs::create_dir_all(data_dir)?;
-    
+
     let db_path = data_dir.join("jadm.db");
     if !db_path.exists() {
         std::fs::File::create(&db_path)?;
@@ -130,13 +181,16 @@ async fn main() -> Result<()> {
         let _ = std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600));
     }
     let db_url = format!("sqlite://{}", db_path.to_string_lossy());
-    
+
     let pool = SqlitePoolOptions::new()
         .max_connections(5)
-        .connect(&db_url).await?;
-        
-    sqlx::query("PRAGMA journal_mode = WAL;").execute(&pool).await?;
-        
+        .connect(&db_url)
+        .await?;
+
+    sqlx::query("PRAGMA journal_mode = WAL;")
+        .execute(&pool)
+        .await?;
+
     init_db(&pool).await?;
     println!("Database initialized at {}", db_path.to_string_lossy());
 
@@ -146,11 +200,13 @@ async fn main() -> Result<()> {
     // 1.6 Initialize Proxy Intercept Layer
     let mut intercepter = None;
     let mut proxy_handle = None;
-    
+
     if config.proxy.enabled {
         println!("Initializing Proxy Intercept Layer...");
-        let ca = Arc::new(CertificateAuthority::load_or_generate(data_dir.to_path_buf())?);
-        
+        let ca = Arc::new(CertificateAuthority::load_or_generate(
+            data_dir.to_path_buf(),
+        )?);
+
         if config.proxy.install_ca {
             let ca_cert_path = data_dir.join("ca.cert.pem");
             let trust_manager = TrustManager::new(ca_cert_path);
@@ -176,32 +232,49 @@ async fn main() -> Result<()> {
         }));
     }
 
-    // 2. Automatically spawn aria2c if not running
-    if tokio::net::TcpStream::connect("127.0.0.1:6800").await.is_err() {
+    // 2. Automatically spawn aria2c if not running.
+    // A pre-existing aria2c keeps its own configuration; set JADM_ARIA2_SECRET
+    // when that instance requires an RPC secret. A JADMan-spawned instance
+    // always gets a fresh per-run secret and stays on loopback.
+    let mut aria2_secret: Option<String> = std::env::var("JADM_ARIA2_SECRET")
+        .ok()
+        .filter(|secret| !secret.is_empty());
+    if tokio::net::TcpStream::connect("127.0.0.1:6800")
+        .await
+        .is_err()
+    {
         println!("Aria2c RPC server not detected on 127.0.0.1:6800. Spawning aria2c...");
+        let spawned_secret = uuid::Uuid::new_v4().to_string().replace("-", "");
         let mut cmd = tokio::process::Command::new("aria2c");
-        cmd.arg("--enable-rpc")
-           .arg("--rpc-listen-all=true")
-           .arg("--rpc-allow-origin-all=true");
-        
+        cmd.args(crate::aria2::client::aria2_spawn_args(&spawned_secret));
+
         match cmd.spawn() {
             Ok(child) => {
                 println!("Aria2c spawned successfully (PID: {:?}).", child.id());
+                aria2_secret = Some(spawned_secret);
                 sleep(Duration::from_millis(800)).await;
             }
             Err(e) => {
-                eprintln!("Warning: Failed to spawn aria2c: {}. Make sure aria2c is installed and in your PATH.", e);
+                eprintln!(
+                    "Warning: Failed to spawn aria2c: {}. Make sure aria2c is installed and in your PATH.",
+                    e
+                );
             }
         }
     }
 
     // Initialize Aria2 Client
     let aria2_url = "http://127.0.0.1:6800/jsonrpc".to_string();
-    let aria2_secret = None;
-    let aria2_client: Arc<dyn crate::aria2::client::Aria2ClientTrait> = Arc::new(crate::aria2::client::Aria2Client::new(aria2_url, aria2_secret));
+    let aria2_client: Arc<dyn crate::aria2::client::Aria2ClientTrait> = Arc::new(
+        crate::aria2::client::Aria2Client::new(aria2_url, aria2_secret),
+    );
 
     // 3. Initialize Queue Manager
-    let queue_manager = Arc::new(QueueManager::new(pool, aria2_client, config.max_concurrent_downloads));
+    let queue_manager = Arc::new(QueueManager::new(
+        pool,
+        aria2_client,
+        config.max_concurrent_downloads,
+    ));
     if let Some(lm) = &queue_manager.lua_manager {
         lm.set_queue_manager(Arc::downgrade(&queue_manager));
     }
@@ -217,15 +290,20 @@ async fn main() -> Result<()> {
     });
 
     // 5. Start RPC Server
-    let socket_path = proj_dirs.runtime_dir()
+    let socket_path = proj_dirs
+        .runtime_dir()
         .map(|d| d.join("jadm.sock"))
         .unwrap_or_else(|| {
             #[cfg(unix)]
-            { std::path::PathBuf::from("/tmp/jadm.sock") }
+            {
+                std::path::PathBuf::from("/tmp/jadm.sock")
+            }
             #[cfg(not(unix))]
-            { std::env::temp_dir().join("jadm.sock") }
+            {
+                std::env::temp_dir().join("jadm.sock")
+            }
         });
-    
+
     // Ensure parent directory exists for socket
     if let Some(parent) = socket_path.parent() {
         let is_temp = parent == std::path::Path::new("/tmp") || parent == std::env::temp_dir();
@@ -235,65 +313,40 @@ async fn main() -> Result<()> {
     }
 
     let socket_path_str = socket_path.to_string_lossy().to_string();
-    let rpc_server = UnixRpcServer::new(queue_manager.clone(), config.clone(), socket_path_str.clone());
-    
+    let rpc_server = UnixRpcServer::new(
+        queue_manager.clone(),
+        config.clone(),
+        socket_path_str.clone(),
+    );
+
     let rpc_handle = tokio::spawn(async move {
         if let Err(e) = rpc_server.run().await {
             eprintln!("RPC Server error: {}", e);
         }
     });
 
+    let http_token = uuid::Uuid::new_v4().to_string().replace("-", "");
+    write_secret_file_async(
+        runtime_file(&proj_dirs, "jadm_http_token"),
+        http_token.clone(),
+    )
+    .await?;
+
     let qm_http = queue_manager.clone();
     let config_http = config.clone();
     let http_handle = tokio::spawn(async move {
-        if let Err(e) = crate::rpc::http::run_http_server(qm_http, config_http).await {
+        if let Err(e) = crate::rpc::http::run_http_server(qm_http, config_http, http_token).await {
             eprintln!("HTTP RPC Server error: {}", e);
         }
     });
 
     // Start SOCKS5 Proxy Server on port 6247
     let socks_token = uuid::Uuid::new_v4().to_string().replace("-", "");
-    let token_path = proj_dirs.runtime_dir()
-        .map(|d| d.join("jadm_socks_token"))
-        .unwrap_or_else(|| {
-            #[cfg(unix)]
-            { std::path::PathBuf::from("/tmp/jadm_socks_token") }
-            #[cfg(not(unix))]
-            { std::env::temp_dir().join("jadm_socks_token") }
-        });
-
-    let tmp_path = token_path.with_extension("tmp");
-    let token_clone = socks_token.clone();
-    let tmp_clone = tmp_path.clone();
-    let dest_clone = token_path.clone();
-
-    tokio::task::spawn_blocking(move || {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&tmp_clone)
-                .expect("Failed to create secure token file");
-            use std::io::Write;
-            f.write_all(token_clone.as_bytes()).unwrap();
-        }
-        #[cfg(not(unix))]
-        {
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open(&tmp_clone)
-                .expect("Failed to create token file");
-            use std::io::Write;
-            f.write_all(token_clone.as_bytes()).unwrap();
-        }
-        std::fs::rename(&tmp_clone, &dest_clone).unwrap();
-    }).await.unwrap();
+    write_secret_file_async(
+        runtime_file(&proj_dirs, "jadm_socks_token"),
+        socks_token.clone(),
+    )
+    .await?;
 
     let socks_server = rpc::socks::Socks5Server::new(6247, socks_token);
     let socks_handle = tokio::spawn(async move {
@@ -333,13 +386,15 @@ async fn main() -> Result<()> {
     });
 
     println!("jadm-daemon is running.");
-    
+
     // Set up signal handling for cleanup
     let shutdown_signal = async {
         #[cfg(unix)]
         {
-            let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).unwrap();
-            let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
+            let mut sigint =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).unwrap();
+            let mut sigterm =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
             tokio::select! {
                 _ = sigint.recv() => println!("Received SIGINT"),
                 _ = sigterm.recv() => println!("Received SIGTERM"),
@@ -366,10 +421,10 @@ async fn main() -> Result<()> {
     }
 
     // Cleanup
-    if let Some(net_intercepter) = intercepter {
-        if let Err(e) = net_intercepter.teardown() {
-            eprintln!("Failed to teardown network interception: {}", e);
-        }
+    if let Some(net_intercepter) = intercepter
+        && let Err(e) = net_intercepter.teardown()
+    {
+        eprintln!("Failed to teardown network interception: {}", e);
     }
 
     #[cfg(unix)]
