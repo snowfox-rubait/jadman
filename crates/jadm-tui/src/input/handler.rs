@@ -1,6 +1,6 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::app::{App, InputMode, Panel};
 use crate::client::rpc::RpcClient;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jadm_common::protocol::Request;
 
 pub async fn handle_key_event(key: KeyEvent, app: &mut App, rpc: &RpcClient) {
@@ -18,24 +18,20 @@ async fn handle_normal_mode(key: KeyEvent, app: &mut App, rpc: &RpcClient) {
         KeyCode::Char('q') => app.running = false,
 
         // Navigation
-        KeyCode::Char('j') | KeyCode::Down => {
-            match app.focused_panel {
-                Panel::Categories => app.next_category(),
-                Panel::DownloadList => app.next_download(),
-                Panel::Detail => {
-                    app.scroll_offset = app.scroll_offset.saturating_add(1);
-                }
+        KeyCode::Char('j') | KeyCode::Down => match app.focused_panel {
+            Panel::Categories => app.next_category(),
+            Panel::DownloadList => app.next_download(),
+            Panel::Detail => {
+                app.scroll_offset = app.scroll_offset.saturating_add(1);
             }
-        }
-        KeyCode::Char('k') | KeyCode::Up => {
-            match app.focused_panel {
-                Panel::Categories => app.prev_category(),
-                Panel::DownloadList => app.prev_download(),
-                Panel::Detail => {
-                    app.scroll_offset = app.scroll_offset.saturating_sub(1);
-                }
+        },
+        KeyCode::Char('k') | KeyCode::Up => match app.focused_panel {
+            Panel::Categories => app.prev_category(),
+            Panel::DownloadList => app.prev_download(),
+            Panel::Detail => {
+                app.scroll_offset = app.scroll_offset.saturating_sub(1);
             }
-        }
+        },
         KeyCode::Char('h') | KeyCode::Left => app.prev_panel(),
         KeyCode::Char('l') | KeyCode::Right => app.next_panel(),
         KeyCode::Tab => app.next_panel(),
@@ -55,12 +51,16 @@ async fn handle_normal_mode(key: KeyEvent, app: &mut App, rpc: &RpcClient) {
         // Download controls
         KeyCode::Char('p') => {
             if let Some(dl) = app.selected_download() {
-                let _ = rpc.send(Request::PauseDownload { id: dl.download.id }).await;
+                let _ = rpc
+                    .send(Request::PauseDownload { id: dl.download.id })
+                    .await;
             }
         }
         KeyCode::Char('r') => {
             if let Some(dl) = app.selected_download() {
-                let _ = rpc.send(Request::ResumeDownload { id: dl.download.id }).await;
+                let _ = rpc
+                    .send(Request::ResumeDownload { id: dl.download.id })
+                    .await;
             }
         }
         KeyCode::Char('s') => {
@@ -93,7 +93,8 @@ async fn handle_normal_mode(key: KeyEvent, app: &mut App, rpc: &RpcClient) {
                 let stream_url = format!("http://127.0.0.1:6246/stream/{}", dl.download.id);
                 if let Ok(mut cb) = arboard::Clipboard::new() {
                     if cb.set_text(stream_url.clone()).is_ok() {
-                        app.status_message = Some("Copied media stream URL to clipboard!".to_string());
+                        app.status_message =
+                            Some("Copied media stream URL to clipboard!".to_string());
                     } else {
                         app.status_message = Some(format!("Stream link: {}", stream_url));
                     }

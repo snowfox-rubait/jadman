@@ -44,9 +44,9 @@ pub async fn detect_engine(url: &str, mime_type: Option<&str>) -> Result<String>
     // 2. Direct binary file extensions should ALWAYS go to aria2c
     //    aria2c is faster and more reliable for raw files than yt-dlp's generic extractor.
     let direct_exts = [
-        ".zip", ".rar", ".7z", ".tar.gz", ".iso", ".exe", ".msi", ".dmg", ".apk", ".bin",
-        ".mp4", ".mkv", ".avi", ".mov", ".mp3", ".flac", ".wav",
-        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".ico", ".doc", ".docx", ".pdf",
+        ".zip", ".rar", ".7z", ".tar.gz", ".iso", ".exe", ".msi", ".dmg", ".apk", ".bin", ".mp4",
+        ".mkv", ".avi", ".mov", ".mp3", ".flac", ".wav", ".jpg", ".jpeg", ".png", ".gif", ".webp",
+        ".bmp", ".svg", ".ico", ".doc", ".docx", ".pdf",
     ];
     for ext in direct_exts {
         if url_lower.split('?').next().unwrap_or("").ends_with(ext) {
@@ -56,10 +56,23 @@ pub async fn detect_engine(url: &str, mime_type: Option<&str>) -> Result<String>
 
     // 3. Known media platforms or stream manifests that strictly require yt-dlp
     let media_sites = [
-        "youtube.com", "youtu.be", "vimeo.com", "twitter.com", "x.com",
-        "tiktok.com", "instagram.com", "twitch.tv", "reddit.com",
-        "dailymotion.com", "nicovideo.jp", "bilibili.com", "soundcloud.com",
-        "bandcamp.com", "mixcloud.com", "facebook.com", "fb.watch",
+        "youtube.com",
+        "youtu.be",
+        "vimeo.com",
+        "twitter.com",
+        "x.com",
+        "tiktok.com",
+        "instagram.com",
+        "twitch.tv",
+        "reddit.com",
+        "dailymotion.com",
+        "nicovideo.jp",
+        "bilibili.com",
+        "soundcloud.com",
+        "bandcamp.com",
+        "mixcloud.com",
+        "facebook.com",
+        "fb.watch",
     ];
     for site in media_sites {
         if url_lower.contains(site) {
@@ -74,7 +87,11 @@ pub async fn detect_engine(url: &str, mime_type: Option<&str>) -> Result<String>
     // 4. If it looks like a generic webpage query (has ? or no extension), try yt-dlp
     //    Otherwise fallback to aria2c.
     let path = url_lower.split('?').next().unwrap_or(&url_lower);
-    if !path.contains('.') || path.ends_with(".html") || path.ends_with(".htm") || path.ends_with(".php") {
+    if !path.contains('.')
+        || path.ends_with(".html")
+        || path.ends_with(".htm")
+        || path.ends_with(".php")
+    {
         return Ok("ytdlp".to_string());
     }
 

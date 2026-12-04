@@ -1,3 +1,3 @@
-pub mod unix;
-pub mod socks;
 pub mod http;
+pub mod socks;
+pub mod unix;

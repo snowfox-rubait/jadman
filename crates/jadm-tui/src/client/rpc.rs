@@ -1,11 +1,11 @@
-#[cfg(unix)]
-use tokio::net::UnixStream;
 #[cfg(not(unix))]
 use tokio::net::TcpStream;
+#[cfg(unix)]
+use tokio::net::UnixStream;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use jadm_common::protocol::{Request, Response};
 use anyhow::{Result, anyhow};
+use jadm_common::protocol::{Request, Response};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 pub struct RpcClient {
     socket_path: String,

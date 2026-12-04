@@ -13,7 +13,9 @@ impl NotificationDispatcher {
 
     #[allow(dead_code)]
     pub fn send_completion(&self, filename: &str) -> Result<()> {
-        if !self.enabled { return Ok(()); }
+        if !self.enabled {
+            return Ok(());
+        }
         Notification::new()
             .summary("JADMan: Download Complete")
             .body(&format!("Finished downloading {}", filename))
@@ -24,7 +26,9 @@ impl NotificationDispatcher {
 
     #[allow(dead_code)]
     pub fn send_error(&self, filename: &str, error: &str) -> Result<()> {
-        if !self.enabled { return Ok(()); }
+        if !self.enabled {
+            return Ok(());
+        }
         Notification::new()
             .summary("JADMan: Download Failed")
             .body(&format!("Error downloading {}: {}", filename, error))

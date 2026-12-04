@@ -1,14 +1,14 @@
 use std::sync::Arc;
-#[cfg(unix)]
-use tokio::net::UnixListener;
 #[cfg(not(unix))]
 use tokio::net::TcpListener;
+#[cfg(unix)]
+use tokio::net::UnixListener;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use jadm_common::protocol::{Request, Response};
-use crate::queue::manager::{QueueManager, AddDownloadParams};
+use crate::queue::manager::{AddDownloadParams, QueueManager};
 use anyhow::Result;
+use jadm_common::protocol::{Request, Response};
 use std::fs;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 pub struct UnixRpcServer {
     queue_manager: Arc<QueueManager>,
@@ -17,7 +17,11 @@ pub struct UnixRpcServer {
 }
 
 impl UnixRpcServer {
-    pub fn new(queue_manager: Arc<QueueManager>, config: Arc<crate::config::Config>, path: String) -> Self {
+    pub fn new(
+        queue_manager: Arc<QueueManager>,
+        config: Arc<crate::config::Config>,
+        path: String,
+    ) -> Self {
         Self {
             queue_manager,
             config,
@@ -52,7 +56,7 @@ impl UnixRpcServer {
             tokio::spawn(async move {
                 let (reader, mut writer) = socket.into_split();
                 let mut lines = BufReader::new(reader).lines();
-                
+
                 while let Ok(Some(line)) = lines.next_line().await {
                     let request: Request = match serde_json::from_str(&line) {
                         Ok(req) => req,
@@ -64,17 +68,17 @@ impl UnixRpcServer {
                     };
 
                     let response = match request {
-                        Request::GetQueue => {
-                            Response::Queue { downloads: queue_manager.get_queue() }
-                        }
-                        Request::AddDownload { 
-                            url, 
-                            folder, 
-                            category, 
-                            cookies, 
+                        Request::GetQueue => Response::Queue {
+                            downloads: queue_manager.get_queue(),
+                        },
+                        Request::AddDownload {
+                            url,
+                            folder,
+                            category,
+                            cookies,
                             mime_type,
-                            write_subs, 
-                            embed_thumbnail, 
+                            write_subs,
+                            embed_thumbnail,
                             embed_chapters,
                             format,
                             netscape_cookies,
@@ -89,7 +93,9 @@ impl UnixRpcServer {
                             write_description,
                             ..
                         } => {
-                            let default_folder = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string()) + "/Downloads";
+                            let default_folder = std::env::var("HOME")
+                                .unwrap_or_else(|_| "/tmp".to_string())
+                                + "/Downloads";
                             let folder = folder.unwrap_or(default_folder);
                             let params = AddDownloadParams {
                                 url,
@@ -113,12 +119,14 @@ impl UnixRpcServer {
                                 write_description: write_description.unwrap_or(false),
                             };
                             match queue_manager.add_download(params).await {
-                                Ok((id, folder)) => Response::Ok { 
+                                Ok((id, folder)) => Response::Ok {
                                     status: "Download added".to_string(),
                                     id: Some(id),
                                     folder: Some(folder),
                                 },
-                                Err(e) => Response::Error { error: e.to_string() },
+                                Err(e) => Response::Error {
+                                    error: e.to_string(),
+                                },
                             }
                         }
                         Request::GetFormats {
@@ -131,57 +139,104 @@ impl UnixRpcServer {
                         } => {
                             let mut cookies = cookies;
                             let mut netscape_cookies = netscape_cookies;
-                            if cookies.is_none() && netscape_cookies.is_none() {
-                                if let Ok(url_parsed) = reqwest::Url::parse(&url) {
-                                    if let Some(domain) = url_parsed.domain() {
-                                        if let Some(profile_id) = crate::queue::manager::find_cookie_master_profile_id(domain).await {
-                                            let pass_lock = queue_manager.cookie_jar_password.lock().await;
-                                            let pass_opt = pass_lock.clone().or_else(|| std::env::var("COOKIE_JAR_PASSWORD").ok());
-                                            if let Some(pass) = pass_opt {
-                                                if let Ok(nc) = crate::queue::manager::decrypt_cookie_master_profile(profile_id, &pass).await {
-                                                    cookies = Some(crate::queue::manager::netscape_to_cookie_header(&nc));
-                                                    netscape_cookies = Some(nc);
-                                                }
-                                            }
-                                        }
-                                    }
+                            if cookies.is_none()
+                                && netscape_cookies.is_none()
+                                && let Ok(url_parsed) = reqwest::Url::parse(&url)
+                                && let Some(domain) = url_parsed.domain()
+                                && let Some(profile_id) =
+                                    crate::queue::manager::find_cookie_master_profile_id(domain)
+                                        .await
+                            {
+                                let pass_lock = queue_manager.cookie_jar_password.lock().await;
+                                let pass_opt = pass_lock
+                                    .clone()
+                                    .or_else(|| std::env::var("COOKIE_JAR_PASSWORD").ok());
+                                if let Some(pass) = pass_opt
+                                    && let Ok(nc) =
+                                        crate::queue::manager::decrypt_cookie_master_profile(
+                                            profile_id, &pass,
+                                        )
+                                        .await
+                                {
+                                    cookies =
+                                        Some(crate::queue::manager::netscape_to_cookie_header(&nc));
+                                    netscape_cookies = Some(nc);
                                 }
                             }
-                            match crate::ytdlp::runner::get_formats(&url, cookies, netscape_cookies, user_agent, mode, referer).await {
+                            match crate::ytdlp::runner::get_formats(
+                                &url,
+                                cookies,
+                                netscape_cookies,
+                                user_agent,
+                                mode,
+                                referer,
+                            )
+                            .await
+                            {
                                 Ok(formats) => Response::Formats {
                                     status: "ok".to_string(),
                                     formats,
                                 },
-                                Err(e) => Response::Error { error: e.to_string() },
+                                Err(e) => Response::Error {
+                                    error: e.to_string(),
+                                },
                             }
                         }
                         Request::PauseDownload { id } => {
                             match queue_manager.pause_download(id).await {
-                                Ok(_) => Response::Ok { status: "Paused".to_string(), id: None, folder: None },
-                                Err(e) => Response::Error { error: e.to_string() },
+                                Ok(_) => Response::Ok {
+                                    status: "Paused".to_string(),
+                                    id: None,
+                                    folder: None,
+                                },
+                                Err(e) => Response::Error {
+                                    error: e.to_string(),
+                                },
                             }
                         }
                         Request::ResumeDownload { id } => {
                             match queue_manager.resume_download(id).await {
-                                Ok(_) => Response::Ok { status: "Resumed".to_string(), id: None, folder: None },
-                                Err(e) => Response::Error { error: e.to_string() },
+                                Ok(_) => Response::Ok {
+                                    status: "Resumed".to_string(),
+                                    id: None,
+                                    folder: None,
+                                },
+                                Err(e) => Response::Error {
+                                    error: e.to_string(),
+                                },
                             }
                         }
                         Request::StopDownload { id } => {
                             match queue_manager.stop_download(id).await {
-                                Ok(_) => Response::Ok { status: "Stopped".to_string(), id: None, folder: None },
-                                Err(e) => Response::Error { error: e.to_string() },
+                                Ok(_) => Response::Ok {
+                                    status: "Stopped".to_string(),
+                                    id: None,
+                                    folder: None,
+                                },
+                                Err(e) => Response::Error {
+                                    error: e.to_string(),
+                                },
                             }
                         }
                         Request::SetCookiePassword { password } => {
                             let mut p = queue_manager.cookie_jar_password.lock().await;
                             *p = Some(password);
-                            Response::Ok { status: "Password set".to_string(), id: None, folder: None }
+                            Response::Ok {
+                                status: "Password set".to_string(),
+                                id: None,
+                                folder: None,
+                            }
                         }
                         Request::DeleteDownload { id, delete_file } => {
                             match queue_manager.delete_download(id, delete_file).await {
-                                Ok(_) => Response::Ok { status: "Deleted".to_string(), id: None, folder: None },
-                                Err(e) => Response::Error { error: e.to_string() },
+                                Ok(_) => Response::Ok {
+                                    status: "Deleted".to_string(),
+                                    id: None,
+                                    folder: None,
+                                },
+                                Err(e) => Response::Error {
+                                    error: e.to_string(),
+                                },
                             }
                         }
                         Request::SiphonChunk {
@@ -191,38 +246,70 @@ impl UnixRpcServer {
                             filename,
                             total_size,
                             data,
-                        } => {
-                            match uuid::Uuid::parse_str(&daemon_id) {
-                                Ok(id) => {
-                                    match queue_manager.handle_siphon_chunk(id, chunk_index, is_last, filename, total_size, data).await {
-                                        Ok(_) => Response::Ok { status: "Chunk written".to_string(), id: None, folder: None },
-                                        Err(e) => Response::Error { error: e.to_string() },
-                                    }
+                        } => match uuid::Uuid::parse_str(&daemon_id) {
+                            Ok(id) => {
+                                match queue_manager
+                                    .handle_siphon_chunk(
+                                        id,
+                                        chunk_index,
+                                        is_last,
+                                        filename,
+                                        total_size,
+                                        data,
+                                    )
+                                    .await
+                                {
+                                    Ok(_) => Response::Ok {
+                                        status: "Chunk written".to_string(),
+                                        id: None,
+                                        folder: None,
+                                    },
+                                    Err(e) => Response::Error {
+                                        error: e.to_string(),
+                                    },
                                 }
-                                Err(e) => Response::Error { error: format!("Invalid daemon UUID: {}", e) },
                             }
-                        }
+                            Err(e) => Response::Error {
+                                error: format!("Invalid daemon UUID: {}", e),
+                            },
+                        },
                         Request::StopSiphon { daemon_id } => {
                             match uuid::Uuid::parse_str(&daemon_id) {
-                                Ok(id) => {
-                                    match queue_manager.stop_download(id).await {
-                                        Ok(_) => Response::Ok { status: "Siphon stopped".to_string(), id: None, folder: None },
-                                        Err(e) => Response::Error { error: e.to_string() },
-                                    }
-                                }
-                                Err(e) => Response::Error { error: format!("Invalid daemon UUID: {}", e) },
+                                Ok(id) => match queue_manager.stop_download(id).await {
+                                    Ok(_) => Response::Ok {
+                                        status: "Siphon stopped".to_string(),
+                                        id: None,
+                                        folder: None,
+                                    },
+                                    Err(e) => Response::Error {
+                                        error: e.to_string(),
+                                    },
+                                },
+                                Err(e) => Response::Error {
+                                    error: format!("Invalid daemon UUID: {}", e),
+                                },
                             }
                         }
                         Request::CdmStart { .. } => {
                             match queue_manager.start_cdm_extractor().await {
-                                Ok(_) => Response::Ok { status: "CDM extractor started successfully".to_string(), id: None, folder: None },
-                                Err(e) => Response::Error { error: e.to_string() },
+                                Ok(_) => Response::Ok {
+                                    status: "CDM extractor started successfully".to_string(),
+                                    id: None,
+                                    folder: None,
+                                },
+                                Err(e) => Response::Error {
+                                    error: e.to_string(),
+                                },
                             }
                         }
                         Request::CdmGetKeys => {
                             let keys_path = "/tmp/jadm_cdm_keys.txt";
                             let content = std::fs::read_to_string(keys_path).unwrap_or_default();
-                            Response::Ok { status: "Keys read".to_string(), id: None, folder: Some(content) }
+                            Response::Ok {
+                                status: "Keys read".to_string(),
+                                id: None,
+                                folder: Some(content),
+                            }
                         }
                         Request::Float => {
                             let cmd = config.hooks.on_float_toggle.clone();
@@ -235,24 +322,45 @@ impl UnixRpcServer {
                                     }
                                 });
                             }
-                            Response::Ok { status: "Float triggered".to_string(), id: None, folder: None }
+                            Response::Ok {
+                                status: "Float triggered".to_string(),
+                                id: None,
+                                folder: None,
+                            }
                         }
-                        Request::MoveFile { source, destination, daemon_id } => {
-                            match queue_manager.move_siphoned_file(&source, &destination, daemon_id).await {
-                                Ok(_) => Response::Ok { status: "File moved successfully".to_string(), id: None, folder: None },
-                                Err(e) => Response::Error { error: e.to_string() },
+                        Request::MoveFile {
+                            source,
+                            destination,
+                            daemon_id,
+                        } => {
+                            match queue_manager
+                                .move_siphoned_file(&source, &destination, daemon_id)
+                                .await
+                            {
+                                Ok(_) => Response::Ok {
+                                    status: "File moved successfully".to_string(),
+                                    id: None,
+                                    folder: None,
+                                },
+                                Err(e) => Response::Error {
+                                    error: e.to_string(),
+                                },
                             }
                         }
                         Request::GetDownload { id } => {
                             if let Some(view) = queue_manager.get_download(&id) {
                                 Response::Single {
-                                    download: Box::new(view)
+                                    download: Box::new(view),
                                 }
                             } else {
-                                Response::Error { error: format!("Download not found: {}", id) }
+                                Response::Error {
+                                    error: format!("Download not found: {}", id),
+                                }
                             }
                         }
-                        _ => Response::Error { error: "Command not implemented over Unix socket yet".to_string() },
+                        _ => Response::Error {
+                            error: "Command not implemented over Unix socket yet".to_string(),
+                        },
                     };
 
                     let mut response_json = serde_json::to_vec(&response).unwrap();

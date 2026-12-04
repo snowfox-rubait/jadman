@@ -1,21 +1,21 @@
 mod app;
-mod ui;
-mod input;
 mod client;
+mod input;
 mod preview;
+mod ui;
 
-use std::io;
-use ratatui::{backend::CrosstermBackend, Terminal};
+use crate::app::App;
+use crate::client::rpc::RpcClient;
+use anyhow::Result;
 use crossterm::{
     event::{self, Event},
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use crate::app::App;
-use crate::client::rpc::RpcClient;
 use jadm_common::protocol::{Request, Response};
-use anyhow::Result;
-use tokio::time::{interval, Duration};
+use ratatui::{Terminal, backend::CrosstermBackend};
+use std::io;
+use tokio::time::{Duration, interval};
 
 struct TerminalGuard;
 
@@ -42,21 +42,26 @@ async fn main() -> Result<()> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
-    
+
     let _guard = TerminalGuard;
-    
+
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
     // Resolve socket path dynamically in a cross-platform manner
     let proj_dirs = directories::ProjectDirs::from("com", "jadm", "jadm").unwrap();
-    let socket_path = proj_dirs.runtime_dir()
+    let socket_path = proj_dirs
+        .runtime_dir()
         .map(|d| d.join("jadm.sock"))
         .unwrap_or_else(|| {
             #[cfg(unix)]
-            { std::path::PathBuf::from("/tmp/jadm.sock") }
+            {
+                std::path::PathBuf::from("/tmp/jadm.sock")
+            }
             #[cfg(not(unix))]
-            { std::env::temp_dir().join("jadm.sock") }
+            {
+                std::env::temp_dir().join("jadm.sock")
+            }
         });
 
     // Setup app and RPC

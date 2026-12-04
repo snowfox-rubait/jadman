@@ -1,12 +1,11 @@
 use anyhow::Result;
-use jadm_common::protocol::{Request, Response};
+use directories::ProjectDirs;
 use std::io::{self, Read, Write};
-#[cfg(unix)]
-use tokio::net::UnixStream;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 #[cfg(not(unix))]
 use tokio::net::TcpStream;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use directories::ProjectDirs;
+#[cfg(unix)]
+use tokio::net::UnixStream;
 
 /// Reads a 4-byte length prefix from stdin, then reads the JSON message.
 fn read_native_message() -> Result<Option<Vec<u8>>> {
@@ -19,7 +18,8 @@ fn read_native_message() -> Result<Option<Vec<u8>>> {
     }
 
     let length = u32::from_ne_bytes(length_bytes) as usize;
-    if length > 10 * 1024 * 1024 { // 10MB limit
+    if length > 10 * 1024 * 1024 {
+        // 10MB limit
         return Err(anyhow::anyhow!("Message too large"));
     }
 
@@ -42,12 +42,15 @@ pub async fn run_native_host() -> Result<()> {
     // Determine the path to the Unix IPC socket
     let proj_dirs = ProjectDirs::from("com", "jadm", "jadm")
         .ok_or_else(|| anyhow::anyhow!("Could not determine project directories"))?;
-    let socket_path = proj_dirs.runtime_dir()
+    let socket_path = proj_dirs
+        .runtime_dir()
         .map(|d| d.join("jadm.sock"))
         .unwrap_or_else(|| {
             #[cfg(unix)]
             {
-                std::path::PathBuf::from(format!("/run/user/{}/jadm/jadm.sock", unsafe { libc::geteuid() }))
+                std::path::PathBuf::from(format!("/run/user/{}/jadm/jadm.sock", unsafe {
+                    libc::geteuid()
+                }))
             }
             #[cfg(not(unix))]
             {
@@ -60,21 +63,26 @@ pub async fn run_native_host() -> Result<()> {
     let mut stream = match UnixStream::connect(&socket_path).await {
         Ok(s) => s,
         Err(_) => {
-            let exe_path = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("/usr/bin/jadm-daemon"));
+            let exe_path = std::env::current_exe()
+                .unwrap_or_else(|_| std::path::PathBuf::from("/usr/bin/jadm-daemon"));
             let mut cmd = std::process::Command::new(&exe_path);
             cmd.stdin(std::process::Stdio::null());
             cmd.stdout(std::process::Stdio::null());
             cmd.stderr(std::process::Stdio::null());
-            
+
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
-            
+
             match cmd.spawn() {
                 Ok(_) => {
                     // Give it a moment to initialize the socket and check/spawn aria2c
                     tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
-                    UnixStream::connect(&socket_path).await
-                        .map_err(|e| anyhow::anyhow!("Failed to connect to JADMan daemon after auto-launch: {}", e))?
+                    UnixStream::connect(&socket_path).await.map_err(|e| {
+                        anyhow::anyhow!(
+                            "Failed to connect to JADMan daemon after auto-launch: {}",
+                            e
+                        )
+                    })?
                 }
                 Err(e) => {
                     return Err(anyhow::anyhow!("Failed to auto-spawn JADMan daemon: {}", e));
@@ -87,17 +95,22 @@ pub async fn run_native_host() -> Result<()> {
     let mut stream = match TcpStream::connect("127.0.0.1:6245").await {
         Ok(s) => s,
         Err(_) => {
-            let exe_path = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("jadm-daemon"));
+            let exe_path =
+                std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("jadm-daemon"));
             let mut cmd = std::process::Command::new(&exe_path);
             cmd.stdin(std::process::Stdio::null());
             cmd.stdout(std::process::Stdio::null());
             cmd.stderr(std::process::Stdio::null());
-            
+
             match cmd.spawn() {
                 Ok(_) => {
                     tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
-                    TcpStream::connect("127.0.0.1:6245").await
-                        .map_err(|e| anyhow::anyhow!("Failed to connect to JADMan daemon after auto-launch: {}", e))?
+                    TcpStream::connect("127.0.0.1:6245").await.map_err(|e| {
+                        anyhow::anyhow!(
+                            "Failed to connect to JADMan daemon after auto-launch: {}",
+                            e
+                        )
+                    })?
                 }
                 Err(e) => {
                     return Err(anyhow::anyhow!("Failed to auto-spawn JADMan daemon: {}", e));
@@ -105,7 +118,7 @@ pub async fn run_native_host() -> Result<()> {
             }
         }
     };
-    
+
     // We split the stream to handle read/write simultaneously
     let (reader, mut writer) = stream.split();
     let mut unix_reader = BufReader::new(reader).lines();
@@ -176,10 +189,28 @@ pub fn install_native_manifest() -> Result<()> {
 
         // Register in Windows Registry via reg.exe command (needs no extra dependency crates)
         let _ = std::process::Command::new("reg")
-            .args(&["add", "HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.jadm.jadm", "/ve", "/t", "REG_SZ", "/d", &chrome_manifest_path.to_string_lossy(), "/f"])
+            .args(&[
+                "add",
+                "HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.jadm.jadm",
+                "/ve",
+                "/t",
+                "REG_SZ",
+                "/d",
+                &chrome_manifest_path.to_string_lossy(),
+                "/f",
+            ])
             .status();
         let _ = std::process::Command::new("reg")
-            .args(&["add", "HKCU\\Software\\Mozilla\\NativeMessagingHosts\\com.jadm.jadm", "/ve", "/t", "REG_SZ", "/d", &firefox_manifest_path.to_string_lossy(), "/f"])
+            .args(&[
+                "add",
+                "HKCU\\Software\\Mozilla\\NativeMessagingHosts\\com.jadm.jadm",
+                "/ve",
+                "/t",
+                "REG_SZ",
+                "/d",
+                &firefox_manifest_path.to_string_lossy(),
+                "/f",
+            ])
             .status();
 
         println!("Native messaging manifest registered in Windows Registry.");
@@ -209,18 +240,20 @@ pub fn install_native_manifest() -> Result<()> {
         };
 
         for dir in &[chrome_dir, chromium_dir, brave_dir] {
-            if let Ok(_) = std::fs::create_dir_all(dir) {
+            if std::fs::create_dir_all(dir).is_ok() {
                 let manifest_path = dir.join("com.jadm.jadm.json");
                 let _ = std::fs::write(manifest_path, &chrome_str);
             }
         }
 
-        if let Ok(_) = std::fs::create_dir_all(&firefox_dir) {
+        if std::fs::create_dir_all(&firefox_dir).is_ok() {
             let manifest_path = firefox_dir.join("com.jadm.jadm.json");
             let _ = std::fs::write(manifest_path, &firefox_str);
         }
 
-        println!("Native messaging manifest installed to Chrome/Chromium/Brave/Firefox directories.");
+        println!(
+            "Native messaging manifest installed to Chrome/Chromium/Brave/Firefox directories."
+        );
     }
 
     Ok(())
