@@ -33,7 +33,7 @@ These backends are used by the daemon to perform the actual download operations.
 These tools power desktop integration features like notifications and clipboard copy.
 
 ### `libnotify` / `notify-send`
-*   **Purpose**: Exposes desktop notifications. Used by the JADMan Lua notifier script (`plugins/hooks/notify.lua`) to throw native popups upon download starts, successes, or failures.
+*   **Purpose**: Desktop notifications are sent by the daemon's `jadm.notify` binding (notify-rust) from `plugins/hooks/notify.lua`; `libnotify` is only needed if you replace that with `notify-send` in your own plugin.
 *   **Arch Linux**: `sudo pacman -S libnotify`
 *   **Debian/Ubuntu**: `sudo apt install libnotify-bin`
 *   **Fedora**: `sudo dnf install libnotify`
@@ -129,7 +129,7 @@ services:
 
 ## 4. Premium Debrid Services
 *   **Purpose**: Caches torrent downloads to premium gigabit servers and generates high-speed, direct HTTP download links. Essential for downloading torrents anonymously at maximum connection limits without seeding or VPNs.
-*   **Supported Providers**: Real-Debrid, AllDebrid, Premiumize.
+*   **Supported Providers**: Real-Debrid (AllDebrid/Premiumize plugins are planned, not implemented).
 *   **Setup**: Generate an API token from your Debrid account settings and add it to `plugins/debrid/realdebrid.lua` inside JADMan's plugin directory.
 
 ---
@@ -148,4 +148,4 @@ These optional tools power advanced sniffing, browser emulation, and Widevine DR
 *   **Purpose**: Used by the Camoufox engine bypass to scrape and navigate websites protected by advanced anti-bot shields (like Cloudflare, Akamai) using a fingerprint-spoofed stealth browser.
 *   **Installation**:
     *   Install the Python library: `pip install camoufox`
-    *   Download the browser binaries: `python scripts/download_camoufox.py`
+    *   Download the browser binaries: `python -m camoufox fetch`

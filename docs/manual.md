@@ -9,7 +9,7 @@ This guide describes how to install dependencies, compile the binaries, and conf
 If you are sharing JADMan with a friend on Windows, send them these instructions.
 
 ### Step 1: Install Core Dependencies
-JADMan uses third-party CLI engines for multi-threading and media extraction. These must be installed and added to the system `PATH`.
+JADMan uses third-party CLI engines for multi-threading and media extraction. These must be installed and added to the system `PATH`. Note: JADMan always passes `--impersonate` to yt-dlp, so yt-dlp needs its `curl-cffi` dependency available (pip installs: `yt-dlp[default,curl-cffi]`); without it, yt-dlp downloads fail.
 
 The easiest way to install them is using **Winget** (the Windows Package Manager). Open PowerShell and run:
 ```powershell
