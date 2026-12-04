@@ -33,6 +33,18 @@ pub struct Aria2Status {
     pub files: Vec<Aria2File>,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
+    #[serde(default)]
+    pub seeder: Option<serde_json::Value>,
+}
+
+impl Aria2Status {
+    pub fn is_seeder(&self) -> bool {
+        match &self.seeder {
+            Some(serde_json::Value::Bool(value)) => *value,
+            Some(serde_json::Value::String(value)) => value == "true",
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]

@@ -37,6 +37,7 @@ async fn test_add_download() {
         download_playlist: false,
         referer: None,
         write_description: false,
+        schedule_at: None,
     };
 
     let (id, _) = manager.add_download(params).await.unwrap();
@@ -77,6 +78,7 @@ async fn test_start_download_aria2() {
         download_playlist: false,
         referer: None,
         write_description: false,
+        schedule_at: None,
     };
 
     let (id, _) = manager.add_download(params).await.unwrap();
@@ -105,6 +107,7 @@ async fn test_tick_aria2_completion() {
             files: vec![],
             error_code: None,
             error_message: None,
+            seeder: None,
         })
     });
 
@@ -130,6 +133,7 @@ async fn test_tick_aria2_completion() {
         download_playlist: false,
         referer: None,
         write_description: false,
+        schedule_at: None,
     };
 
     let (id, _) = manager.add_download(params).await.unwrap();
@@ -176,6 +180,7 @@ async fn test_tick_aria2_html_trap() {
             }],
             error_code: None,
             error_message: None,
+            seeder: None,
         })
     });
 
@@ -201,6 +206,7 @@ async fn test_tick_aria2_html_trap() {
         download_playlist: false,
         referer: None,
         write_description: false,
+        schedule_at: None,
     };
 
     let (id, _) = manager.add_download(params).await.unwrap();
@@ -235,6 +241,7 @@ async fn test_tick_aria2_to_ytdlp_fallback_on_error() {
             files: vec![],
             error_code: Some("1".to_string()),
             error_message: Some("Resource not found".to_string()),
+            seeder: None,
         })
     });
 
@@ -260,6 +267,7 @@ async fn test_tick_aria2_to_ytdlp_fallback_on_error() {
         download_playlist: false,
         referer: None,
         write_description: false,
+        schedule_at: None,
     };
 
     let (id, _) = manager.add_download(params).await.unwrap();
@@ -301,6 +309,7 @@ async fn test_handle_siphon_chunk() {
         download_playlist: false,
         referer: None,
         write_description: false,
+        schedule_at: None,
     };
 
     let (id, _) = manager.add_download(params).await.unwrap();
@@ -378,6 +387,7 @@ async fn test_handle_siphon_chunk_path_traversal() {
         download_playlist: false,
         referer: None,
         write_description: false,
+        schedule_at: None,
     };
 
     let (id, _) = manager.add_download(params).await.unwrap();
@@ -426,6 +436,7 @@ fn test_params(folder: &str) -> AddDownloadParams {
         download_playlist: false,
         referer: None,
         write_description: false,
+        schedule_at: None,
     }
 }
 
@@ -502,4 +513,113 @@ async fn test_delete_download_does_not_delete_outside_folder() {
     manager.delete_download(id, true).await.unwrap();
     assert!(outside.exists());
     assert!(manager.get_download(&id).is_none());
+}
+
+fn base_params(url: String) -> AddDownloadParams {
+    AddDownloadParams {
+        url,
+        folder: "/tmp/downloads".to_string(),
+        category: None,
+        format: None,
+        mime_type: None,
+        cookies: None,
+        netscape_cookies: None,
+        user_agent: None,
+        ghost_mode: false,
+        write_subs: false,
+        embed_thumbnail: false,
+        embed_chapters: false,
+        engine: Some("aria2c".to_string()),
+        live_support: false,
+        live_from_start: false,
+        compress_video: false,
+        download_playlist: false,
+        referer: None,
+        write_description: false,
+        schedule_at: None,
+    }
+}
+
+#[tokio::test]
+async fn test_local_torrent_file_uses_add_torrent() {
+    let pool = setup_test_pool().await;
+    let mut mock_aria2 = MockAria2ClientTrait::new();
+    mock_aria2
+        .expect_add_torrent()
+        .returning(|_, _| Ok("gid_torrent".to_string()));
+    let manager = Arc::new(QueueManager::new(pool, Arc::new(mock_aria2), 5));
+
+    let torrent_path = std::env::temp_dir().join("jadm_test.torrent");
+    std::fs::write(&torrent_path, b"d8:announce0:4:infodee").unwrap();
+    let (id, _) = manager
+        .add_download(base_params(torrent_path.to_string_lossy().into_owned()))
+        .await
+        .unwrap();
+    manager.start_download(id, None).await.unwrap();
+    let dl = manager.get_download(&id).unwrap();
+    assert_eq!(dl.download.status, DownloadStatus::Downloading);
+    let _ = std::fs::remove_file(&torrent_path);
+}
+
+#[tokio::test]
+async fn test_scheduled_download_fires() {
+    let pool = setup_test_pool().await;
+    let mock_aria2 = Arc::new(MockAria2ClientTrait::new());
+    let manager = Arc::new(QueueManager::new(pool, mock_aria2, 5));
+
+    let mut params = base_params("https://example.com/file.zip".to_string());
+    params.schedule_at = Some((chrono::Utc::now() + chrono::Duration::seconds(1)).to_rfc3339());
+    let (id, _) = manager.add_download(params).await.unwrap();
+    let dl = manager.get_download(&id).unwrap();
+    assert_eq!(dl.download.status, DownloadStatus::Scheduled);
+
+    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    let fired = manager.fire_due_schedules().await.unwrap();
+    assert_eq!(fired, 1);
+    let dl = manager.get_download(&id).unwrap();
+    assert_eq!(dl.download.status, DownloadStatus::Queued);
+}
+
+#[tokio::test]
+async fn test_tick_aria2_seeding_torrent_marks_done() {
+    let pool = setup_test_pool().await;
+    let mut mock_aria2 = MockAria2ClientTrait::new();
+    mock_aria2
+        .expect_add_uri()
+        .returning(|_, _| Ok("gid_seed".to_string()));
+    mock_aria2.expect_tell_status().returning(|_| {
+        Ok(Aria2Status {
+            gid: "gid_seed".to_string(),
+            status: "active".to_string(),
+            total_length: "1000".to_string(),
+            completed_length: "1000".to_string(),
+            download_speed: "0".to_string(),
+            files: vec![crate::aria2::types::Aria2File {
+                index: "1".to_string(),
+                path: "/tmp/downloads/payload.bin".to_string(),
+                length: "1000".to_string(),
+                completed_length: "1000".to_string(),
+                selected: "true".to_string(),
+                uris: vec![],
+            }],
+            error_code: None,
+            error_message: None,
+            seeder: Some(serde_json::json!(true)),
+        })
+    });
+    mock_aria2
+        .expect_remove()
+        .returning(|_| Ok("gid_seed".to_string()));
+    let manager = Arc::new(QueueManager::new(pool, Arc::new(mock_aria2), 5));
+
+    let (id, _) = manager
+        .add_download(base_params("https://example.com/payload.bin".to_string()))
+        .await
+        .unwrap();
+    manager.start_download(id, None).await.unwrap();
+    manager.tick().await.unwrap();
+
+    let dl = manager.get_download(&id).unwrap();
+    assert_eq!(dl.download.status, DownloadStatus::Done);
+    assert_eq!(dl.download.filename.as_deref(), Some("payload.bin"));
 }

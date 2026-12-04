@@ -157,6 +157,7 @@ async fn handle_add_url_mode(key: KeyEvent, app: &mut App, rpc: &RpcClient) {
                         download_playlist: None,
                         referer: None,
                         write_description: None,
+                        schedule_at: None,
                     })
                     .await;
                 match result {

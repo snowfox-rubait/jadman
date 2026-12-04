@@ -4,6 +4,10 @@
 # Maximum parallel downloads active simultaneously
 max_concurrent_downloads = 5
 
+# Monitor the clipboard for copied http(s) URLs and queue them automatically.
+# Set false on headless/server installs that should not poll the clipboard.
+clipboard_enabled = true
+
 [hooks]
 # Command to execute when the floating HUD is toggled (e.g. Hyprland workspace dispatcher)
 on_float_toggle = "hyprctl dispatch togglespecialworkspace jadm_float"

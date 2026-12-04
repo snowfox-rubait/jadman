@@ -5,16 +5,14 @@ work, not claims. Held Phase 2 items are tracked in `phase2_backlog.md`.
 
 ## Fixes queued from verification
 
-- `.torrent` file intake via aria2 `addTorrent`.
-- Wire `SetSpeedLimit` over the RPC socket; per-download caps after that.
-- Clipboard monitor must not kill the daemon when no clipboard exists;
-  add a config toggle and configurable target folder.
-- yt-dlp impersonation fallback when `curl-cffi` is unavailable.
+- Per-download speed caps after the global `SetSpeedLimit` wiring.
+- Configurable clipboard target folder (the on/off toggle exists).
+- User-facing remux action for the implemented ffmpeg remux helper.
 
 ## Planned features
 
-- Scheduler evaluation loop (rules table exists; engine is a stub),
-  including time-based speed-limit schedules.
+- Scheduler UI and time-based speed-limit schedules (one-shot `schedule_at`
+  evaluation is implemented).
 - TUI: batch add (`A`), open file/folder (`o/O`), live search (`/`),
   sort submenu (`m*`), multi-select, config editor, Kitty/Chafa
   image/video previews.

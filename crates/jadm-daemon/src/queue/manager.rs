@@ -32,6 +32,7 @@ pub struct AddDownloadParams {
     pub download_playlist: bool,
     pub referer: Option<String>,
     pub write_description: bool,
+    pub schedule_at: Option<String>,
 }
 
 use tokio::sync::OwnedSemaphorePermit;
@@ -101,6 +102,34 @@ impl QueueManager {
         Ok(())
     }
 
+    /// Adds a download to aria2, using `addTorrent` for local `.torrent`
+    /// files (aria2 rejects local paths passed to `addUri`).
+    async fn add_aria2(&self, url: &str, options: serde_json::Value) -> Result<String> {
+        let path = std::path::Path::new(url);
+        if url.to_lowercase().ends_with(".torrent") && path.is_file() {
+            let bytes = tokio::fs::read(path).await?;
+            let encoded = crate::aria2::client::base64_encode(&bytes);
+            return self.aria2.add_torrent(&encoded, options).await;
+        }
+        self.aria2.add_uri(url, options).await
+    }
+
+    /// Fires due schedule rules: Scheduled downloads become Queued.
+    pub async fn fire_due_schedules(&self) -> Result<usize> {
+        let due = queries::due_scheduler_rules(&self.db_pool).await?;
+        let mut fired = 0;
+        for (rule_id, download_id) in due {
+            if let Some(mut dl) = self.downloads.get_mut(&download_id)
+                && dl.status == DownloadStatus::Scheduled
+            {
+                dl.status = DownloadStatus::Queued;
+                fired += 1;
+            }
+            queries::mark_scheduler_rule_fired(&self.db_pool, &rule_id).await?;
+        }
+        Ok(fired)
+    }
+
     pub async fn set_global_limit(&self, limit_bytes_sec: u32) -> Result<()> {
         let limit_str = if limit_bytes_sec == 0 {
             "0".to_string()
@@ -168,6 +197,13 @@ impl QueueManager {
         );
         let structured_folder_str = structured_folder.to_string_lossy().into_owned();
 
+        let scheduled_at = params
+            .schedule_at
+            .as_deref()
+            .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+            .map(|v| v.with_timezone(&chrono::Utc))
+            .filter(|v| *v > chrono::Utc::now());
+
         let id = Uuid::new_v4();
         let download = Download {
             id,
@@ -175,7 +211,11 @@ impl QueueManager {
             filename: None,
             size: None,
             downloaded: 0,
-            status: DownloadStatus::Queued,
+            status: if scheduled_at.is_some() {
+                DownloadStatus::Scheduled
+            } else {
+                DownloadStatus::Queued
+            },
             category: params.category,
             folder: structured_folder_str.clone(),
             resumable: true,
@@ -204,6 +244,9 @@ impl QueueManager {
 
         {
             queries::insert_download(&self.db_pool, &download).await?;
+            if let Some(at) = scheduled_at {
+                queries::insert_scheduler_rule(&self.db_pool, id, &at.to_rfc3339()).await?;
+            }
         }
 
         self.downloads.insert(id, download);
@@ -328,7 +371,7 @@ impl QueueManager {
                                 token
                             ));
                         }
-                        self.aria2.add_uri(&url, options).await?
+                        self.add_aria2(&url, options).await?
                     }
                 } else {
                     let mut options = serde_json::json!({ "dir": folder });
@@ -343,7 +386,7 @@ impl QueueManager {
                         options["all-proxy"] =
                             serde_json::json!(format!("socks5://jadm:{}@127.0.0.1:6247", token));
                     }
-                    self.aria2.add_uri(&url, options).await?
+                    self.add_aria2(&url, options).await?
                 };
 
                 self.aria2_gids.insert(id, gid);
@@ -516,7 +559,28 @@ impl QueueManager {
                         let rate = status.download_speed.parse().unwrap_or(0);
                         self.download_metrics.insert(*id, (rate, None));
 
+                        let total_length = status.total_length.parse::<u64>().unwrap_or(0);
+                        let completed_length = status.completed_length.parse::<u64>().unwrap_or(0);
+                        let aria2_filename = status.files.first().and_then(|file| {
+                            std::path::Path::new(&file.path)
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .and_then(safe_file_name)
+                        });
+
                         dl_entry.status = match status.status.as_str() {
+                            "active"
+                                if status.is_seeder()
+                                    && total_length > 0
+                                    && completed_length >= total_length =>
+                            {
+                                if let Some(name) = aria2_filename.clone() {
+                                    dl_entry.filename = Some(name);
+                                }
+                                dl_entry.completed_at = Some(Utc::now());
+                                dl_entry.cookies = None;
+                                DownloadStatus::Done
+                            }
                             "active" => DownloadStatus::Downloading,
                             "waiting" => DownloadStatus::Queued,
                             "paused" => DownloadStatus::Paused,
@@ -567,6 +631,9 @@ impl QueueManager {
                                     dl_entry.engine = DownloadEngine::Ytdlp;
                                     DownloadStatus::Queued
                                 } else {
+                                    if let Some(name) = aria2_filename.clone() {
+                                        dl_entry.filename = Some(name);
+                                    }
                                     dl_entry.completed_at = Some(Utc::now());
                                     dl_entry.cookies = None;
                                     DownloadStatus::Done
@@ -579,8 +646,14 @@ impl QueueManager {
                             _ => dl_entry.status.clone(),
                         };
 
+                        if status.is_seeder() && dl_entry.status == DownloadStatus::Done {
+                            let _ = self.aria2.remove(&gid_val).await;
+                            self.aria2_gids.remove(id);
+                        }
+
                         if dl_entry.status == DownloadStatus::Done {
                             let dl_clone = dl_entry.clone();
+                            spawn_thumbnail_sidecar(&dl_clone);
                             self.trigger_complete_hook(dl_clone);
                         } else if dl_entry.status == DownloadStatus::Failed {
                             let dl_clone = dl_entry.clone();
@@ -646,6 +719,7 @@ impl QueueManager {
 
                             if dl_entry.status == DownloadStatus::Done {
                                 let dl_clone = dl_entry.clone();
+                                spawn_thumbnail_sidecar(&dl_clone);
                                 self.trigger_complete_hook(dl_clone);
                             } else if dl_entry.status == DownloadStatus::Failed {
                                 let dl_clone = dl_entry.clone();
@@ -715,6 +789,7 @@ impl QueueManager {
                             }
                             if dl_entry.status == DownloadStatus::Done {
                                 let dl_clone = dl_entry.clone();
+                                spawn_thumbnail_sidecar(&dl_clone);
                                 self.trigger_complete_hook(dl_clone);
                             } else if dl_entry.status == DownloadStatus::Failed {
                                 let dl_clone = dl_entry.clone();
@@ -1058,6 +1133,7 @@ impl QueueManager {
         };
         self.download_metrics.remove(id);
         if let Some(dl) = dl_cloned {
+            spawn_thumbnail_sidecar(&dl);
             self.trigger_complete_hook(dl);
         }
     }
@@ -1340,6 +1416,44 @@ pub fn safe_file_name(name: &str) -> Option<String> {
             .filter(|value| !value.is_empty()),
         _ => None,
     }
+}
+
+fn thumbnail_input_path(folder: &str, filename: &str) -> Option<std::path::PathBuf> {
+    let lower = filename.to_lowercase();
+    if ![".mp4", ".mkv", ".webm", ".mov", ".avi"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+    {
+        return None;
+    }
+    let canonical_folder = std::path::Path::new(folder).canonicalize().ok()?;
+    let raw_path = std::path::Path::new(filename);
+    let candidate = if raw_path.is_absolute() {
+        raw_path.to_path_buf()
+    } else {
+        canonical_folder.join(raw_path)
+    };
+    let canonical_candidate = candidate.canonicalize().ok()?;
+    if canonical_candidate.starts_with(&canonical_folder) && canonical_candidate.is_file() {
+        Some(canonical_candidate)
+    } else {
+        None
+    }
+}
+
+fn spawn_thumbnail_sidecar(download: &Download) {
+    let Some(filename) = download.filename.as_deref() else {
+        return;
+    };
+    let Some(input) = thumbnail_input_path(&download.folder, filename) else {
+        return;
+    };
+    let output = input.with_extension("jpg");
+    tokio::spawn(async move {
+        if let Err(e) = crate::ffmpeg::hooks::extract_thumbnail(&input, &output).await {
+            eprintln!("Thumbnail extraction failed: {}", e);
+        }
+    });
 }
 
 /// Resolves `filename` inside the canonicalized `folder`, rejecting traversal.

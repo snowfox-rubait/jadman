@@ -20,8 +20,10 @@ impl SchedulerEngine {
 
     pub async fn run(&self) -> Result<()> {
         loop {
-            // Placeholder: Check rules and start/stop downloads
-            sleep(Duration::from_secs(60)).await;
+            if let Err(e) = self.queue_manager.fire_due_schedules().await {
+                eprintln!("Scheduler error: {}", e);
+            }
+            sleep(Duration::from_secs(5)).await;
         }
     }
 

@@ -49,6 +49,8 @@ pub enum Request {
         referer: Option<String>,
         #[serde(default)]
         write_description: Option<bool>,
+        #[serde(default)]
+        schedule_at: Option<String>,
     },
     GetFormats {
         url: String,

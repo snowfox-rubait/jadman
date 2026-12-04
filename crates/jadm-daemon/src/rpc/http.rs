@@ -181,6 +181,7 @@ async fn torrents_info_handler(
             DownloadStatus::Done => "completed",
             DownloadStatus::Failed => "error",
             DownloadStatus::Cancelled => "paused",
+            DownloadStatus::Scheduled => "paused",
         }
         .to_string();
 
@@ -300,6 +301,7 @@ async fn torrents_add_handler(
             download_playlist: false,
             referer: None,
             write_description: false,
+            schedule_at: None,
         };
         let _ = state.queue_manager.add_download(params).await;
     }

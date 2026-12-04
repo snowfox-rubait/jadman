@@ -8,6 +8,7 @@ use std::fmt;
 #[serde(rename_all = "lowercase")]
 pub enum DownloadStatus {
     Queued,
+    Scheduled,
     Downloading,
     Paused,
     Done,
@@ -19,6 +20,7 @@ impl fmt::Display for DownloadStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {
             Self::Queued => "Queued",
+            Self::Scheduled => "Scheduled",
             Self::Downloading => "Downloading",
             Self::Paused => "Paused",
             Self::Done => "Done",

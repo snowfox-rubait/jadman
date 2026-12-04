@@ -355,13 +355,15 @@ async fn main() -> Result<()> {
         }
     });
 
-    // 6. Start Clipboard Monitor
-    let clipboard_monitor = ClipboardMonitor::new(queue_manager.clone());
-    let clipboard_handle = tokio::spawn(async move {
-        if let Err(e) = clipboard_monitor.run().await {
-            eprintln!("Clipboard Monitor error: {}", e);
-        }
-    });
+    // 6. Start Clipboard Monitor (detached: its failure must not stop the daemon)
+    if config.clipboard_enabled {
+        let clipboard_monitor = ClipboardMonitor::new(queue_manager.clone());
+        tokio::spawn(async move {
+            if let Err(e) = clipboard_monitor.run().await {
+                eprintln!("Clipboard Monitor error: {}", e);
+            }
+        });
+    }
 
     // 7. Background Polling & Cleanup Loop
     let qm_poll = queue_manager.clone();
@@ -415,7 +417,6 @@ async fn main() -> Result<()> {
         res = poll_handle => res?,
         res = cleanup_handle => res?,
         res = scheduler_handle => res?,
-        res = clipboard_handle => res?,
         res = async { proxy_handle.unwrap_or(tokio::spawn(async { loop { sleep(Duration::from_secs(3600)).await; } })).await }, if proxy_handle.is_some() => res?,
         _ = shutdown_signal => {}
     }
