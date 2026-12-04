@@ -110,14 +110,18 @@ pub async fn run_ytdlp(
         cmd.arg("--user-agent").arg(ua);
     }
 
-    let impersonate_target = get_impersonate_target(user_agent.as_deref());
-    cmd.arg("--impersonate").arg(impersonate_target);
+    if impersonate_available() {
+        let impersonate_target = get_impersonate_target(user_agent.as_deref());
+        cmd.arg("--impersonate").arg(impersonate_target);
+    }
 
     // Ghost Mode: enable generic impersonation extractor args for Cloudflare-protected direct URLs.
     // This tells yt-dlp's generic extractor to use the curl-cffi TLS impersonation engine
     // even for direct file URLs (not just recognized platform extractors).
     if ghost_mode {
-        cmd.arg("--extractor-args").arg("generic:impersonate");
+        if impersonate_available() {
+            cmd.arg("--extractor-args").arg("generic:impersonate");
+        }
         let token = crate::config::get_socks_token()?;
         cmd.arg("--proxy")
             .arg(format!("socks5://jadm:{}@127.0.0.1:6247", token));
@@ -403,6 +407,36 @@ pub fn get_ytdlp_path() -> std::path::PathBuf {
     }
 }
 
+static IMPERSONATE_AVAILABLE: OnceLock<bool> = OnceLock::new();
+
+/// Probes once whether yt-dlp has an impersonation backend (curl-cffi).
+/// Without it, `--impersonate` makes every yt-dlp call fail, so callers
+/// skip impersonation instead of failing the download.
+fn impersonate_output_available(output: &str) -> bool {
+    output
+        .lines()
+        .any(|line| line.contains("curl_cffi") && !line.to_lowercase().contains("unavailable"))
+}
+
+pub fn impersonate_available() -> bool {
+    *IMPERSONATE_AVAILABLE.get_or_init(|| {
+        let ok = std::process::Command::new(get_ytdlp_path())
+            .arg("--list-impersonate-targets")
+            .output()
+            .map(|o| {
+                o.status.success()
+                    && impersonate_output_available(&String::from_utf8_lossy(&o.stdout))
+            })
+            .unwrap_or(false);
+        if !ok {
+            eprintln!(
+                "[JADMan] yt-dlp impersonation unavailable (curl-cffi missing); continuing without it"
+            );
+        }
+        ok
+    })
+}
+
 pub fn get_impersonate_target(user_agent: Option<&str>) -> &'static str {
     if let Some(ua) = user_agent {
         let ua = ua.to_lowercase();
@@ -467,11 +501,15 @@ pub async fn get_formats(
         cmd.arg("--user-agent").arg(ua);
     }
 
-    let impersonate_target = get_impersonate_target(user_agent.as_deref());
-    cmd.arg("--impersonate").arg(impersonate_target);
+    if impersonate_available() {
+        let impersonate_target = get_impersonate_target(user_agent.as_deref());
+        cmd.arg("--impersonate").arg(impersonate_target);
+    }
 
     if ghost_mode {
-        cmd.arg("--extractor-args").arg("generic:impersonate");
+        if impersonate_available() {
+            cmd.arg("--extractor-args").arg("generic:impersonate");
+        }
         let token = crate::config::get_socks_token()?;
         cmd.arg("--proxy")
             .arg(format!("socks5://jadm:{}@127.0.0.1:6247", token));
@@ -532,7 +570,13 @@ pub async fn get_formats(
                     } else if height.is_some() {
                         format!("{}p", height.unwrap())
                     } else {
-                        "audio only".to_string()
+                        let vcodec = f.get("vcodec").and_then(|v| v.as_str()).unwrap_or("none");
+                        let acodec = f.get("acodec").and_then(|v| v.as_str()).unwrap_or("none");
+                        if vcodec == "none" && acodec != "none" {
+                            "audio only".to_string()
+                        } else {
+                            "unknown".to_string()
+                        }
                     }
                 });
 
@@ -571,6 +615,16 @@ pub async fn get_formats(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn impersonate_output_requires_available_curl_cffi_target() {
+        assert!(impersonate_output_available(
+            "Chrome-136      Macos-15     curl_cffi\n"
+        ));
+        assert!(!impersonate_output_available(
+            "Chrome    -    curl_cffi (unavailable)\nFirefox   -    curl_cffi>=0.10 (unavailable)\n"
+        ));
+    }
 
     #[test]
     fn ffmpeg_args_use_direct_paths_without_shell() {

@@ -177,3 +177,52 @@ pub async fn purge_old_history(pool: &SqlitePool, days: i64) -> Result<u64> {
     .await?;
     Ok(result.rows_affected())
 }
+
+pub async fn insert_scheduler_rule(
+    pool: &SqlitePool,
+    download_id: Uuid,
+    at_rfc3339: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO scheduler_rules (id, download_id, trigger_type, trigger_data, created_at) VALUES (?1, ?2, 'schedule', ?3, ?4)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(download_id.to_string())
+    .bind(at_rfc3339)
+    .bind(Utc::now().to_rfc3339())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn due_scheduler_rules(pool: &SqlitePool) -> Result<Vec<(String, Uuid)>> {
+    let rows = sqlx::query(
+        "SELECT id, download_id, trigger_data FROM scheduler_rules WHERE trigger_type = 'schedule' AND fired_at IS NULL",
+    )
+    .fetch_all(pool)
+    .await?;
+    let now = Utc::now();
+    let mut due = Vec::new();
+    for row in rows {
+        let trigger_data: String = row.try_get("trigger_data").unwrap_or_default();
+        if let Ok(at) = chrono::DateTime::parse_from_rfc3339(&trigger_data)
+            && at.with_timezone(&Utc) <= now
+        {
+            let rule_id: String = row.try_get("id").unwrap_or_default();
+            let download_id: String = row.try_get("download_id").unwrap_or_default();
+            if let Ok(id) = Uuid::parse_str(&download_id) {
+                due.push((rule_id, id));
+            }
+        }
+    }
+    Ok(due)
+}
+
+pub async fn mark_scheduler_rule_fired(pool: &SqlitePool, rule_id: &str) -> Result<()> {
+    sqlx::query("UPDATE scheduler_rules SET fired_at = ?1 WHERE id = ?2")
+        .bind(Utc::now().to_rfc3339())
+        .bind(rule_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}

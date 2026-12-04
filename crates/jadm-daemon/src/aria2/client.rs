@@ -7,11 +7,39 @@ use serde_json::json;
 #[async_trait::async_trait]
 pub trait Aria2ClientTrait: Send + Sync {
     async fn add_uri(&self, uri: &str, options: serde_json::Value) -> Result<String>;
+    async fn add_torrent(&self, torrent_base64: &str, options: serde_json::Value)
+    -> Result<String>;
     async fn tell_status(&self, gid: &str) -> Result<Aria2Status>;
     async fn pause(&self, gid: &str) -> Result<String>;
     async fn unpause(&self, gid: &str) -> Result<String>;
     async fn remove(&self, gid: &str) -> Result<String>;
     async fn change_global_option(&self, options: serde_json::Value) -> Result<String>;
+}
+
+/// Minimal RFC 4648 base64 encoder for `aria2.addTorrent` payloads.
+pub fn base64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        out.push(TABLE[(b[0] >> 2) as usize] as char);
+        out.push(TABLE[(((b[0] & 3) << 4) | (b[1] >> 4)) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(((b[1] & 15) << 2) | (b[2] >> 6)) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(b[2] & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 /// Arguments for an aria2c process spawned and owned by JADMan.
@@ -87,6 +115,18 @@ impl Aria2ClientTrait for Aria2Client {
         self.call("addUri", vec![json!([uri]), options]).await
     }
 
+    async fn add_torrent(
+        &self,
+        torrent_base64: &str,
+        options: serde_json::Value,
+    ) -> Result<String> {
+        self.call(
+            "addTorrent",
+            vec![json!(torrent_base64), json!([]), options],
+        )
+        .await
+    }
+
     async fn tell_status(&self, gid: &str) -> Result<Aria2Status> {
         self.call("tellStatus", vec![json!(gid)]).await
     }
@@ -111,6 +151,15 @@ impl Aria2ClientTrait for Aria2Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base64_encode_matches_rfc4648() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+    }
 
     #[test]
     fn spawn_args_keep_rpc_loopback_and_authenticated() {

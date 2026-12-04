@@ -297,6 +297,7 @@ fn init_bindings(lua: &Lua, qm_cell: Arc<tokio::sync::OnceCell<Weak<QueueManager
                         download_playlist: false,
                         referer: None,
                         write_description: false,
+                        schedule_at: None,
                     };
                     let qm_clone = qm.clone();
                     tokio::spawn(async move {
@@ -347,6 +348,7 @@ fn init_bindings(lua: &Lua, qm_cell: Arc<tokio::sync::OnceCell<Weak<QueueManager
                             DownloadStatus::Done => "Done",
                             DownloadStatus::Failed => "Failed",
                             DownloadStatus::Cancelled => "Cancelled",
+                            DownloadStatus::Scheduled => "Scheduled",
                         },
                     )?;
                     table.set("size", dl.download.size.unwrap_or(0))?;

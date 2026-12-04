@@ -62,6 +62,7 @@ pub fn status_color(status: &DownloadStatus) -> Color {
         DownloadStatus::Failed => STATUS_FAILED,
         DownloadStatus::Paused => STATUS_PAUSED,
         DownloadStatus::Queued => STATUS_QUEUED,
+        DownloadStatus::Scheduled => STATUS_PAUSED,
         DownloadStatus::Cancelled => STATUS_CANCELLED,
     }
 }
@@ -73,6 +74,7 @@ pub fn status_icon(status: &DownloadStatus) -> &'static str {
         DownloadStatus::Failed => "✗ ",
         DownloadStatus::Paused => "⏸ ",
         DownloadStatus::Queued => "◦ ",
+        DownloadStatus::Scheduled => "◷ ",
         DownloadStatus::Cancelled => "⊘ ",
     }
 }

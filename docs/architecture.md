@@ -23,8 +23,9 @@ describes structure, not verification.
   (`$XDG_RUNTIME_DIR/jadm/jadm.sock`, falling back to `/tmp/jadm.sock`),
   TCP `127.0.0.1:6245` on Windows. Newline-delimited JSON. The socket file
   is `0600`. Requests: add, formats, pause, resume, stop, delete, queue,
-  single, speed limit (not yet wired), move, siphon chunk/stop, cookie
-  password, CDM start/keys, float hook.
+  single, speed limit, move, siphon chunk/stop, cookie password, CDM
+  start/keys, float hook. `AddDownload` accepts `schedule_at` (RFC 3339)
+  for one-shot scheduled starts.
 - **Native messaging**: stdio bridge (`com.jadm.jadm`) forwarding extension
   messages to the RPC socket. Manifests install for Chrome, Chromium,
   Brave, and Firefox.
@@ -38,9 +39,9 @@ describes structure, not verification.
 - **Desktop handler** (Linux): `jadman-handler.desktop` receives clicked
   URLs, probes `Content-Type` with HEAD, forwards media/binaries to the
   daemon and pages to the real browser.
-- **Clipboard monitor**: polls every second; any copied http(s) URL is
-  queued to `~/Downloads`. There is no config toggle yet, and the daemon
-  currently exits if no clipboard session exists.
+- **Clipboard monitor**: polls every second when `clipboard_enabled` is
+  true; any copied http(s) URL is queued to `~/Downloads`. If no clipboard
+  session exists, the monitor logs and retries without stopping the daemon.
 
 ## Engines and routing
 
@@ -52,13 +53,16 @@ Ghost/*).
 
 - **aria2c**: JSON-RPC client; the daemon spawns aria2c loopback-only with
   a per-run secret when none is running (`JADM_ARIA2_SECRET` for external
-  instances). HTML-trap responses fall back to yt-dlp. No `split` options
-  are set, so connection counts are aria2 defaults.
+  instances). Local `.torrent` files use `addTorrent`; magnets and HTTP(S)
+  URIs use `addUri`. A seeding torrent with all bytes complete is marked
+  done and removed from aria2. HTML-trap responses fall back to yt-dlp. No
+  `split` options are set, so connection counts are aria2 defaults.
 - **yt-dlp**: subprocess with argument arrays; progress parsed from stdout;
-  formats via `-J`. Always passes `--impersonate` (needs `curl-cffi`);
-  ghost mode adds `--extractor-args generic:impersonate`. Cookies come
-  from the request, the extension, or CookieJar lookup, passed via a
-  temporary cookie file.
+  formats via `-J`. Impersonation is probed once with
+  `--list-impersonate-targets`; `--impersonate` and ghost
+  `generic:impersonate` are only passed when a `curl_cffi` target is
+  actually available. Cookies come from the request, the extension, or
+  CookieJar lookup, passed via a temporary cookie file.
 - **Camoufox**: Python subprocess fallback for anti-bot sites.
 - **Siphon**: extension streams chunks over RPC against an existing
   download UUID; the daemon reassembles with path containment.
@@ -69,8 +73,10 @@ Ghost/*).
 
 SQLite in WAL mode at the platform data dir (`jadm.db`, `0600`). Queue
 state survives restarts; downloads left mid-flight reset to queued.
-Cookie material is never persisted (Phase 1); legacy cookie columns are
-scrubbed at startup.
+Scheduled downloads store one-shot `schedule` rows in `scheduler_rules`;
+the scheduler engine checks every 5 seconds and moves due downloads back
+to queued. Cookie material is never persisted (Phase 1); legacy cookie
+columns are scrubbed at startup.
 
 ## Plugins
 
@@ -83,11 +89,12 @@ cannot yet register engines, HTTP routes, or cookie providers.
 
 ## Configuration
 
-`config.toml` (template `config/default.toml`) has three areas:
-`max_concurrent_downloads`, `[hooks] on_float_toggle` (shell command run
-by the Float RPC), and `[proxy]` (MITM enable/port/mark/network/CA, all
-off by default). Ports (6245–6248), paths, and engine options are
-currently hardcoded; moving them to config is tracked in the roadmap.
+`config.toml` (template `config/default.toml`) has four areas:
+`max_concurrent_downloads`, `clipboard_enabled`, `[hooks] on_float_toggle`
+(shell command run by the Float RPC), and `[proxy]` (MITM
+enable/port/mark/network/CA, all off by default). Ports (6245–6248),
+paths, and engine options are currently hardcoded; moving them to config
+is tracked in the roadmap.
 
 ## TUI keybindings (implemented)
 

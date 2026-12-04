@@ -9,12 +9,18 @@ pub struct Config {
     pub hooks: HooksConfig,
     #[serde(default = "default_max_concurrent_downloads")]
     pub max_concurrent_downloads: usize,
+    #[serde(default = "default_clipboard_enabled")]
+    pub clipboard_enabled: bool,
     #[serde(default)]
     pub proxy: ProxyConfig,
 }
 
 fn default_max_concurrent_downloads() -> usize {
     5
+}
+
+fn default_clipboard_enabled() -> bool {
+    true
 }
 
 impl Default for Config {
@@ -24,6 +30,7 @@ impl Default for Config {
                 on_float_toggle: default_on_float_toggle(),
             },
             max_concurrent_downloads: default_max_concurrent_downloads(),
+            clipboard_enabled: default_clipboard_enabled(),
             proxy: ProxyConfig::default(),
         }
     }

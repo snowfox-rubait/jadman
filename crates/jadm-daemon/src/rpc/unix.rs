@@ -91,6 +91,7 @@ impl UnixRpcServer {
                             download_playlist,
                             referer,
                             write_description,
+                            schedule_at,
                             ..
                         } => {
                             let default_folder = std::env::var("HOME")
@@ -117,6 +118,7 @@ impl UnixRpcServer {
                                 download_playlist: download_playlist.unwrap_or(false),
                                 referer,
                                 write_description: write_description.unwrap_or(false),
+                                schedule_at,
                             };
                             match queue_manager.add_download(params).await {
                                 Ok((id, folder)) => Response::Ok {
@@ -358,9 +360,19 @@ impl UnixRpcServer {
                                 }
                             }
                         }
-                        _ => Response::Error {
-                            error: "Command not implemented over Unix socket yet".to_string(),
-                        },
+                        Request::SetSpeedLimit { bytes_per_sec } => {
+                            let limit = bytes_per_sec.min(u32::MAX as u64) as u32;
+                            match queue_manager.set_global_limit(limit).await {
+                                Ok(_) => Response::Ok {
+                                    status: "Speed limit set".to_string(),
+                                    id: None,
+                                    folder: None,
+                                },
+                                Err(e) => Response::Error {
+                                    error: e.to_string(),
+                                },
+                            }
+                        }
                     };
 
                     let mut response_json = serde_json::to_vec(&response).unwrap();

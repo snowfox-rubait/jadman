@@ -14,7 +14,17 @@ impl ClipboardMonitor {
     }
 
     pub async fn run(&self) -> Result<()> {
-        let mut clipboard = Clipboard::new()?;
+        // A missing clipboard session (headless/server) must never take the
+        // daemon down: log, wait, and retry until a session appears.
+        let mut clipboard = loop {
+            match Clipboard::new() {
+                Ok(c) => break c,
+                Err(e) => {
+                    eprintln!("Clipboard unavailable, retrying in 30s: {}", e);
+                    sleep(Duration::from_secs(30)).await;
+                }
+            }
+        };
         let mut last_clipboard = String::new();
 
         loop {
@@ -46,6 +56,7 @@ impl ClipboardMonitor {
                             download_playlist: false,
                             referer: None,
                             write_description: false,
+                            schedule_at: None,
                         };
                         let _ = self.queue_manager.add_download(params).await;
                     }
