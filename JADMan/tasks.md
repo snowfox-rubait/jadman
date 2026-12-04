@@ -1,4 +1,0 @@
-- [ ] add file path selection button.
-- [ ] add crunchyroll support.
-- [ ] add installer for jadman.
-- [ ] 

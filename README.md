@@ -40,12 +40,12 @@ a real answer to it. JADMan is that answer, and it goes further:
 ## Features
 
 ### Core Engine & Routing
-- **Segmented downloads** via `aria2c` — split files into parallel connections (up to 16)
+- **Segmented downloads** via `aria2c` — multi-connection downloads with aria2's default connection settings
 - **Video & audio downloads** via `yt-dlp` — supports YouTube, Twitch, Twitter/X, and thousands of supported extractors
 - **Smart URL routing & auto-categorization** — automatically classifies URLs (Documents, Archives, Videos, Audio, Programs, Images) and assigns engines
 - **In-progress media streaming** — `GET /stream/:id` serves active downloads with byte-range headers, letting you watch videos in VLC/mpv while downloading
 - **Mock qBittorrent WebAPI** — listens on port 6246 emulating qBittorrent v2 (`/api/v2/*`) for out-of-the-box integration with Sonarr, Radarr, and Prowlarr
-- **CookieJar Integration** — queries `~/.config/CookieJar/jar.db` and pipes decrypted Netscape cookies straight to `yt-dlp` via stdin
+- **CookieJar Integration** — queries `~/.config/CookieJar/jar.db` and decrypts Netscape cookies for `yt-dlp` (see `docs/capabilities.md` for verification status)
 
 ### Browser Extension & Interception
 A multi-layered capture system connecting via **Native Messaging** (`com.jadm.jadm`):
@@ -177,7 +177,7 @@ To allow browser extensions to send downloads to JADMan, register the manifest:
 
 | Key | Action |
 |---|---|
-| `h / l` | Move focus between panels (Categories / Downloads / Detail) |
+| `h / l` or `Tab` | Move focus between panels (Categories / Downloads / Detail) |
 | `j / k` | Move selection up / down in download list |
 | `g / G` | Jump to top / bottom of list |
 | `a` | Add download URL (opens input prompt) |
