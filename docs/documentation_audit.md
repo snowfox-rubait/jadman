@@ -4,6 +4,11 @@ Scope: all 38 Markdown files in the repo at `main` 94431e8, cross-matched
 against the codebase. Claims were resolved from code where code is decisive;
 items code cannot settle are listed under "Needs owner verification".
 
+Historical record: current feature status is in `capabilities.md` after
+PR #3. Where this audit's test results or clipboard, scheduler, and
+speed-limit findings differ from `capabilities.md`, `architecture.md`, or
+`roadmap.md`, those current documents supersede this audit.
+
 ## Conflicts resolved from code
 
 1. **Cookie stdin piping is false.** README, feature checklist, DAEMON.md, and
