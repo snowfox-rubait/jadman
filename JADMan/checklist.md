@@ -1,0 +1,26 @@
+
+- [ ] youtube video
+- [ ] youtube shorts
+- [ ] youtube live videos.
+- [ ] youtube subtitles
+- [ ] youtube thumbnails
+- [ ] youtube chapters (like the time stamps)
+- [ ] youtube private videos  (cookies passing)
+- [ ] age restricted videos (cookies passing)
+- [ ] region locked videos (cookies passing + proxy)
+- [ ] video playlist {by the way, it works for now, but it's not officially supported}
+- [ ] Cloudflare antibot challange protected content click_me[https://file-examples.com/storage/fef997a6ff6a315cf941c3d/2017/04/file_example_MP4_1920_18MG.mp4] ✅ 2026-06-29     {camoufox works, but rest of the method of ghost mode doesnt work.}
+- [ ] DDoS-Guard / Imperva / Akamai protected direct downloads
+- [ ] HLS (.m3u8) / DASH (.mpd) video stream merging (FFmpeg integration)
+- [ ] Session-locked dynamic JS redirection / HTML Traps (Aria2c to yt-dlp fallback validation)
+- [ ] Blob URL video streams (Siphon intercept and download)
+- [ ] Highly hostile platforms with strict scrapers (X/Twitter, Instagram, TikTok, Reddit)
+- [ ] Basic Authentication & custom JWT Auth headers passing
+- [ ] Network interruption resilience & pause/resume reliability
+- [ ] Concurrent load testing (10+ parallel downloads with auto-category sorting and collision renaming)
+- [ ] Multi-connection segment speed comparison (aria2c multi-connection vs single-connection download speed)
+- [ ] test it on dailymotion, bilibili, nicovideo, soundcloud, bandcamp, mixcloud, and facebook.
+- [ ] test the pause feature of JADMan's extension and see if it works as intented.
+- [ ] same video / image but differnet quality download, any website
+- [ ] audio from a video download any website.
+- [ ] right clicking on the mouse over any media shows up jadman toolbox. the extension unblocks the rightclick in the sites that blocks it.
