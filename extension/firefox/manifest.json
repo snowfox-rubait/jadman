@@ -15,14 +15,13 @@
     "contextMenus",
     "scripting",
     "cookies",
-    "debugger",
     "nativeMessaging"
   ],
   "host_permissions": [
     "<all_urls>"
   ],
   "background": {
-    "service_worker": "background.js"
+    "scripts": ["background.js"]
   },
   "action": {
     "default_title": "JADMan Media Grabber",
