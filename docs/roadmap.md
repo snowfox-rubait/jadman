@@ -37,3 +37,31 @@ work, not claims. Held Phase 2 items are tracked in `phase2_backlog.md`.
 - FUSE/VFS mount of active downloads; smart bandwidth throttling with
   router sync; mpv IPC playback triggers; remote daemon access.
 - Widevine L1 (hardware DRM) is out of scope.
+
+### Advanced research notes
+
+These notes preserve design intent from the retired advanced-bypass
+roadmap. They are research/status notes, not verified capabilities.
+Advanced bypass work is legally sensitive in some jurisdictions; keep it
+to personal/interoperability testing and check local law before use.
+
+- **WebGL canvas capture:** prototype extension code exists for media
+  rendered through canvas/WebGL paths where ordinary media-element and
+  MSE hooks may see nothing. Status remains code-present, not
+  live-verified; validate separately from normal media sniffing.
+- **Debugger network capture:** prototype extension code exists for
+  session-bound responses where a second connection may not reproduce
+  the browser tab's authorization context. Status remains code-present,
+  not live-verified.
+- **Stealth overlay:** JADMan's own overlay uses closed shadow DOM,
+  cached native prototypes, and event-boundary handling to reduce page
+  visibility of injected UI. This does not pierce closed shadow roots
+  belonging to pages.
+- **ES6 proxy/native-code emulation:** research idea for reducing DOM
+  introspection signals from wrapped browser APIs. Not a verified
+  capability; treat it as footprint-masking research, not a bypass
+  claim.
+- **TCP fingerprint tuning:** the SOCKS5 proxy exists; kernel
+  socket-option tuning remains planned research.
+- **EME/CDM:** the Frida CDM extractor is code-present and not
+  live-verified. Widevine L1 remains out of scope.
