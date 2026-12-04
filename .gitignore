@@ -58,3 +58,6 @@ pip-selfcheck.json
 web_archive.tar.gz
 release-artifacts/
 /packaging/config/
+
+# Directories
+screenshorts/
