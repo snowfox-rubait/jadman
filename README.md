@@ -230,6 +230,10 @@ Config lives at `~/.config/jadm/config.toml` (or `%APPDATA%\jadm\jadm\config\con
 # Maximum concurrent active downloads
 max_concurrent_downloads = 5
 
+# Monitor the clipboard for copied http(s) URLs and queue them automatically.
+# Set false on headless/server installs that should not poll the clipboard.
+clipboard_enabled = true
+
 [hooks]
 # Command executed when the floating HUD is toggled
 on_float_toggle = "hyprctl dispatch togglespecialworkspace jadm_float"
